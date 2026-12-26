@@ -1,0 +1,1657 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>プロセカ風 リズムゲームプレイヤー</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            margin: 0;
+            padding: 0;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            background-color: #08080c;
+            color: #fff;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* 横画面（16:9ベース）でアスペクト比を維持して最大表示するコンテナ */
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: calc(100vw * 9 / 16);
+            max-width: calc(100vh * 16 / 9);
+            max-height: 100vh;
+            background: #111118;
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.9);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        /* ==========================================
+           🛡️ 安全でかっこいい背景・演出用CSS
+           ========================================== */
+
+        /* 共通画面スタイル */
+        .screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 30px;
+            background: radial-gradient(circle at 50% 30%, #1a1a3a 0%, #0d0d1a 60%, #050508 100%);
+            z-index: 10;
+            overflow: hidden;
+        }
+        .screen.active { display: flex; }
+
+        /* ★ メニュー画面：近未来サイバー空間の背景 */
+        #screen-menu {
+            background: 
+                radial-gradient(circle at 50% 20%, rgba(0, 242, 254, 0.15) 0%, transparent 50%),
+                radial-gradient(circle at 80% 80%, rgba(255, 42, 109, 0.1) 0%, transparent 40%),
+                linear-gradient(135deg, #0a0a12, #14142b);
+        }
+
+        /* ★ ステージ選択画面：洗練されたダークテック背景 */
+        #screen-select {
+            background: 
+                radial-gradient(circle at 20% 20%, rgba(79, 172, 254, 0.12) 0%, transparent 45%),
+                radial-gradient(circle at 80% 90%, rgba(0, 242, 254, 0.08) 0%, transparent 45%),
+                linear-gradient(135deg, #0e0e17, #161628);
+        }
+
+        /* ★ プレイ画面：ライブステージ風オーロラ背景（paddingを0にして崩れを防止） */
+        #screen-play {
+            padding: 0 !important;
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: none;
+            justify-content: center;
+            align-items: center;
+            background: 
+                radial-gradient(circle at 50% 50%, #16162c 0%, #08080f 70%, #020205 100%);
+        }
+        #screen-play.active { display: flex; }
+        #screen-play::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(ellipse at bottom, rgba(0, 242, 254, 0.12) 0%, rgba(255, 42, 109, 0.05) 50%, transparent 80%);
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        /* リズムゲームキャンバス（周囲にリッチなネオンシャドウと極細の光る枠を追加） */
+        canvas {
+            display: block;
+            height: 100%;
+            width: auto;
+            max-width: 100%;
+            aspect-ratio: 650 / 700;
+            background: #0b0b12;
+            box-shadow: 0 0 35px rgba(0, 242, 254, 0.25), inset 0 0 20px rgba(0, 0, 0, 0.8);
+            border-left: 1.5px solid rgba(0, 242, 254, 0.3);
+            border-right: 1.5px solid rgba(255, 42, 109, 0.3);
+            z-index: 5;
+        }
+
+        /* ボタンデザイン */
+        .btn {
+            width: 80%;
+            max-width: 320px;
+            padding: 14px;
+            font-size: 16px;
+            font-weight: bold;
+            color: #fff;
+            background: linear-gradient(135deg, #2a2a40, #3d3d5c);
+            border: 2px solid #44446b;
+            border-radius: 30px;
+            cursor: pointer;
+            margin: 10px 0;
+            transition: 0.2s;
+            text-align: center;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+        }
+        .btn:hover { transform: scale(1.05); border-color: #00f2fe; }
+        .btn.primary {
+            background: linear-gradient(135deg, #00f2fe, #4facfe);
+            color: #000;
+            border: none;
+        }
+
+        /* タイトル画面 */
+        .title-logo {
+            font-size: 36px;
+            font-weight: 900;
+            color: #00f2fe;
+            text-shadow: 0 0 20px rgba(0,242,254,0.6);
+            margin-bottom: 30px;
+            text-align: center;
+            letter-spacing: 2px;
+        }
+
+        /* ステージ選択画面 */
+        .stage-list {
+            width: 100%;
+            max-width: 580px;
+            max-height: 60vh;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            padding: 10px;
+        }
+        .stage-card {
+            background: linear-gradient(135deg, #181826, #222238);
+            border: 2px solid #2e2e4a;
+            border-radius: 16px;
+            padding: 12px 18px;
+            cursor: pointer;
+            transition: all 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
+        }
+        .stage-card:hover {
+            border-color: #00f2fe;
+            background: linear-gradient(135deg, #1e1e35, #2b2b4d);
+            transform: translateY(-3px) scale(1.02);
+            box-shadow: 0 0 20px rgba(0, 242, 254, 0.3);
+        }
+
+        /* ステージカードの横に置く難易度バッジ（丸型） */
+        .stage-diff-badge {
+            width: 46px;
+            height: 46px;
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 15px;
+            font-weight: 900;
+            border: 2px solid #444;
+            background: #12121c;
+            flex-shrink: 0;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.5);
+            transition: 0.2s;
+        }
+
+        .stage-diff-badge.easy { border-color: #2ecc71; color: #2ecc71; background: rgba(46, 204, 113, 0.1); }
+        .stage-diff-badge.normal { border-color: #3498db; color: #3498db; background: rgba(52, 152, 219, 0.1); }
+        .stage-diff-badge.hard { border-color: #e67e22; color: #e67e22; background: rgba(230, 126, 34, 0.1); }
+        .stage-diff-badge.expert { border-color: #e74c3c; color: #e74c3c; background: rgba(231, 76, 60, 0.1); }
+        .stage-diff-badge.extreme { 
+            border-color: #ffcc00; 
+            color: #ff3366; 
+            background: radial-gradient(circle, #2a050c 0%, #08080c 100%);
+            box-shadow: 0 0 10px rgba(255, 0, 85, 0.6);
+        }
+        
+        /* ジャケット写真表示エリア */
+        .stage-cover {
+            width: 68px;
+            height: 68px;
+            border-radius: 10px;
+            object-fit: cover;
+            border: 2px solid #333355;
+            background-color: #111;
+            flex-shrink: 0;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.6);
+        }
+
+        .stage-info { flex: 1; overflow: hidden; }
+        .stage-info h3 { font-size: 18px; font-weight: bold; color: #fff; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .stage-info p { font-size: 13px; color: #00f2fe; font-weight: 500; }
+
+        #play-hud {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: min(100%, calc(100vh * (650 / 700)));
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 20px;
+            pointer-events: none;
+            font-weight: bold;
+            font-size: 18px;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+            z-index: 15;
+        }
+        .score-text { color: #fff; }
+
+        .life-container {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 4px;
+        }
+        .life-text {
+            font-size: 14px;
+            color: #00f2fe;
+            font-weight: 800;
+        }
+        .life-bar-bg {
+            width: 140px;
+            height: 10px;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 5px;
+            overflow: hidden;
+            border: 1px solid rgba(255, 255, 255, 0.4);
+        }
+        #lifeBarFill {
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, #00f2fe, #4facfe);
+            transition: width 0.2s ease, background 0.3s ease;
+        }
+
+        #pauseBtn {
+            background: rgba(255, 255, 255, 0.15);
+            border: 2px solid #00f2fe;
+            color: #00f2fe;
+            width: 42px;
+            height: 42px;
+            border-radius: 50%;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            transition: 0.2s;
+            pointer-events: auto;
+            box-shadow: 0 2px 8px rgba(0, 242, 254, 0.3);
+        }
+        #pauseBtn:hover {
+            background: #00f2fe;
+            color: #000;
+            transform: scale(1.08);
+        }
+
+        #countdown-display {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 90px;
+            font-weight: 900;
+            font-style: italic;
+            color: #ffeb3b;
+            text-shadow: 0 0 30px rgba(255, 235, 59, 0.9), 0 5px 15px rgba(0,0,0,0.9);
+            z-index: 250;
+            display: none;
+            pointer-events: none;
+        }
+
+        #combo-display-box {
+            position: absolute;
+            top: 38%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            pointer-events: none;
+            display: none;
+            z-index: 20;
+            transition: opacity 0.3s ease;
+        }
+        #combo-num {
+            font-size: 68px;
+            font-weight: 900;
+            font-style: italic;
+            background: linear-gradient(180deg, #ffffff 20%, #ffeb3b 60%, #ff9800 100%);
+            background-clip: text;
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            text-shadow: 0 0 20px rgba(255, 235, 59, 0.5), 0 4px 10px rgba(0, 0, 0, 0.9);
+            line-height: 1;
+        }
+        #combo-lbl {
+            font-size: 16px;
+            font-weight: 800;
+            color: #ffeb3b;
+            letter-spacing: 4px;
+            margin-top: 2px;
+        }
+
+        #judgment-display {
+            position: absolute;
+            top: 48%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 32px;
+            font-weight: 900;
+            text-align: center;
+            letter-spacing: 2px;
+            pointer-events: none;
+            z-index: 20;
+            transition: opacity 0.08s ease;
+        }
+
+        /* リザルト画面 */
+        .result-card {
+            background: #1a1a29;
+            border: 2px solid #00f2fe;
+            border-radius: 16px;
+            padding: 25px 30px;
+            width: 90%;
+            max-width: 450px;
+            text-align: center;
+            box-shadow: 0 0 30px rgba(0, 242, 254, 0.3);
+        }
+        .result-title { font-size: 26px; font-weight: 900; color: #00f2fe; margin-bottom: 15px; }
+        .result-score { font-size: 44px; font-weight: 900; color: #ffeb3b; margin-bottom: 15px; }
+        .result-stats { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; text-align: left; background: #12121a; padding: 12px; border-radius: 8px; }
+        .stat-row { display: flex; justify-content: space-between; font-size: 14px; font-weight: bold; }
+
+        /* 縦画面警告オーバーレイ */
+        #orientation-warning {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: #0d0d12;
+            color: #fff;
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            text-align: center;
+            padding: 20px;
+        }
+        #orientation-warning h2 { color: #00f2fe; margin-bottom: 10px; font-size: 22px; }
+        #orientation-warning p { font-size: 14px; color: #aaa; }
+
+        /* 難易度選択ポップアップ */
+        #difficulty-modal {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            backdrop-filter: blur(4px);
+            z-index: 150;
+            display: none;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .diff-modal-card {
+            background: #1a1a29;
+            border: 2px solid #00f2fe;
+            border-radius: 20px;
+            padding: 25px 30px;
+            width: 90%;
+            max-width: 420px;
+            text-align: center;
+            box-shadow: 0 0 35px rgba(0, 242, 254, 0.4);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 15px;
+            position: relative;
+        }
+
+        .diff-btn-group {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            width: 100%;
+            margin: 10px 0;
+            flex-wrap: wrap;
+        }
+
+        .diff-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .diff-name {
+            font-size: 10px;
+            font-weight: 800;
+            color: #aaa;
+            letter-spacing: 1px;
+        }
+
+        .diff-circle-btn {
+            width: 52px;
+            height: 52px;
+            border-radius: 50%;
+            background: #12121c;
+            border: 2px solid #333;
+            color: #fff;
+            font-size: 16px;
+            font-weight: 900;
+            cursor: pointer;
+            transition: all 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+        }
+
+        .diff-circle-btn:hover { transform: scale(1.1); }
+
+        .diff-circle-btn.easy { border-color: #2ecc71; color: #2ecc71; }
+        .diff-circle-btn.easy.selected {
+            background: #2ecc71; color: #08080c;
+            box-shadow: 0 0 12px #2ecc71, 0 0 25px rgba(46, 204, 113, 0.6), inset 0 0 8px rgba(255,255,255,0.5);
+            transform: scale(1.12);
+        }
+
+        .diff-circle-btn.normal { border-color: #3498db; color: #3498db; }
+        .diff-circle-btn.normal.selected {
+            background: #3498db; color: #08080c;
+            box-shadow: 0 0 12px #3498db, 0 0 25px rgba(52, 152, 219, 0.6), inset 0 0 8px rgba(255,255,255,0.5);
+            transform: scale(1.12);
+        }
+
+        .diff-circle-btn.hard { border-color: #e67e22; color: #e67e22; }
+        .diff-circle-btn.hard.selected {
+            background: #e67e22; color: #08080c;
+            box-shadow: 0 0 12px #e67e22, 0 0 25px rgba(230, 126, 34, 0.6), inset 0 0 8px rgba(255,255,255,0.5);
+            transform: scale(1.12);
+        }
+
+        .diff-circle-btn.expert { border-color: #e74c3c; color: #e74c3c; }
+        .diff-circle-btn.expert.selected {
+            background: #e74c3c; color: #08080c;
+            box-shadow: 0 0 12px #e74c3c, 0 0 25px rgba(231, 76, 60, 0.6), inset 0 0 8px rgba(255,255,255,0.5);
+            transform: scale(1.12);
+        }
+
+        .diff-circle-btn.extreme {
+            border-color: #ff1e56;
+            color: #ff3366;
+            background: radial-gradient(circle, #1a0508 0%, #08080c 100%);
+            border-width: 2.5px;
+        }
+        .diff-circle-btn.extreme.selected {
+            background: linear-gradient(135deg, #ff0055, #ffcc00);
+            color: #08080c;
+            border-color: #ffcc00;
+            box-shadow: 0 0 15px #ff0055, 0 0 30px rgba(255, 0, 85, 0.8), 0 0 45px rgba(255, 204, 0, 0.5), inset 0 0 10px rgba(255, 255, 255, 0.8);
+            transform: scale(1.15);
+            animation: extremeGlow 1.2s infinite alternate ease-in-out;
+        }
+
+        @keyframes extremeGlow {
+            from { box-shadow: 0 0 15px #ff0055, 0 0 25px rgba(255, 0, 85, 0.7), inset 0 0 8px rgba(255,255,255,0.6); }
+            to { box-shadow: 0 0 25px #ffcc00, 0 0 40px rgba(255, 0, 85, 0.9), inset 0 0 12px rgba(255,255,255,0.9); }
+        }
+
+        .play-start-btn {
+            width: 76px;
+            height: 76px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #00f2fe, #4facfe);
+            border: none;
+            color: #0d0d12;
+            font-size: 32px;
+            cursor: pointer;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding-left: 5px;
+            box-shadow: 0 0 25px rgba(0, 242, 254, 0.6);
+            transition: all 0.2s ease;
+            margin-top: 5px;
+        }
+        .play-start-btn:hover {
+            transform: scale(1.12);
+            box-shadow: 0 0 35px rgba(0, 242, 254, 0.9);
+        }
+
+        .global-diff-selector {
+            display: flex;
+            justify-content: center;
+            gap: 8px;
+            margin-bottom: 12px;
+            background: rgba(20, 20, 32, 0.8);
+            padding: 6px 12px;
+            border-radius: 25px;
+            border: 1px solid #33334d;
+        }
+
+        .global-diff-btn {
+            background: #12121c;
+            border: 1.5px solid #444;
+            color: #aaa;
+            padding: 5px 12px;
+            border-radius: 18px;
+            font-size: 11px;
+            font-weight: 800;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .global-diff-btn:hover { transform: scale(1.05); }
+
+        .global-diff-btn.easy.selected { background: #2ecc71; color: #08080c; border-color: #2ecc71; box-shadow: 0 0 10px #2ecc71; }
+        .global-diff-btn.normal.selected { background: #3498db; color: #08080c; border-color: #3498db; box-shadow: 0 0 10px #3498db; }
+        .global-diff-btn.hard.selected { background: #e67e22; color: #08080c; border-color: #e67e22; box-shadow: 0 0 10px #e67e22; }
+        .global-diff-btn.expert.selected { background: #e74c3c; color: #08080c; border-color: #e74c3c; box-shadow: 0 0 10px #e74c3c; }
+        .global-diff-btn.extreme.selected { 
+            background: linear-gradient(135deg, #ff0055, #ffcc00); 
+            color: #08080c; 
+            border-color: #ffcc00; 
+            box-shadow: 0 0 12px #ff0055; 
+        }
+
+        #clear-effect-box {
+            position: absolute;
+            top: 45%;
+            left: 50%;
+            transform: translate(-50%, -50%) scale(0);
+            pointer-events: none;
+            z-index: 30;
+            text-align: center;
+            opacity: 0;
+            transition: transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275), opacity 0.3s ease;
+        }
+        #clear-effect-box.show {
+            transform: translate(-50%, -50%) scale(1);
+            opacity: 1;
+        }
+
+        .clear-effect-text {
+            font-size: 64px;
+            font-weight: 900;
+            font-style: italic;
+            letter-spacing: 4px;
+            white-space: nowrap;
+        }
+
+        .text-full-combo {
+            background: linear-gradient(135deg, #00f2fe 0%, #4facfe 40%, #ff2a6d 100%);
+            background-clip: text;
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            filter: drop-shadow(0 0 25px rgba(0, 242, 254, 0.8)) drop-shadow(0 0 45px rgba(255, 42, 109, 0.6));
+        }
+
+        .text-all-perfect {
+            background: linear-gradient(135deg, #ffffff 0%, #fff720 30%, #ff6e7f 70%, #befe2c 100%);
+            background-clip: text;
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            filter: drop-shadow(0 0 30px rgba(255, 247, 32, 0.9)) drop-shadow(0 0 50px rgba(255, 255, 255, 0.8));
+            animation: apGlow 1.5s infinite alternate ease-in-out;
+        }
+
+        .text-stage-clear {
+            color: #ffffff;
+            -webkit-text-fill-color: #ffffff;
+            filter: drop-shadow(0 0 20px rgba(0, 242, 254, 0.8));
+        }
+
+        .text-stage-finish {
+            color: #a0a0c0;
+            -webkit-text-fill-color: #a0a0c0;
+            filter: drop-shadow(0 0 20px rgba(150, 50, 200, 0.8)) drop-shadow(0 0 30px rgba(0, 0, 0, 0.9));
+        }
+
+        @keyframes apGlow {
+            from { filter: drop-shadow(0 0 25px rgba(255, 247, 32, 0.8)); }
+            to { filter: drop-shadow(0 0 45px rgba(255, 215, 0, 1)) drop-shadow(0 0 15px rgba(255, 255, 255, 0.9)); }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 縦画面警告 -->
+    <div id="orientation-warning">
+        <h2>📱 端末を横に向けてください</h2>
+        <p>このゲームは横画面プレイ専用です。<br>スマートフォンを横向きにしてお楽しみください。</p>
+    </div>
+
+    <div id="game-container">
+
+        <!-- 1. メニュー画面 -->
+        <div id="screen-menu" class="screen active">
+            <div class="title-logo">PROJECT SEKAI<br><span style="font-size: 18px; color: #fff;">RHYTHM GAME PLAYER</span></div>
+            
+            <!-- プレイヤー表示エリア -->
+            <div id="player-profile-box" style="background: #1f1f2e; padding: 10px 20px; border-radius: 20px; border: 1px solid #00f2fe; margin-bottom: 15px; text-align: center;">
+                <span id="displayPlayerName" style="font-weight: bold; color: #fff;">ゲスト</span>
+                <span id="displayPlayerId" style="font-size: 12px; color: #888; margin-left: 8px;">(ID: 未登録)</span>
+                <button onclick="openRegisterModal()" style="margin-left: 10px; background: none; border: 1px solid #00f2fe; color: #00f2fe; border-radius: 12px; padding: 2px 8px; font-size: 11px; cursor: pointer;">変更</button>
+            </div>
+
+            <button class="btn primary" onclick="showScreen('screen-select')">▶ スタート</button>
+            <button class="btn" onclick="showScreen('screen-settings')">⚙ 設定</button>
+        </div>
+
+        <!-- アカウント作成・編集モーダル -->
+        <div id="register-modal" class="screen" style="background: rgba(0,0,0,0.85); z-index: 200;">
+            <div style="background: #1a1a29; border: 2px solid #00f2fe; border-radius: 16px; padding: 25px; width: 90%; max-width: 380px; text-align: center;">
+                <h3 style="color: #00f2fe; margin-bottom: 15px;">👤 アカウント設定</h3>
+                
+                <div style="text-align: left; margin-bottom: 12px;">
+                    <label style="font-size: 12px; color: #aaa;">プレイヤー名</label>
+                    <input type="text" id="inputPlayerName" placeholder="例: ミク" style="width: 100%; padding: 10px; background: #111; border: 1px solid #444; color: #fff; border-radius: 6px; margin-top: 4px;">
+                </div>
+
+                <div style="text-align: left; margin-bottom: 15px;">
+                    <label style="font-size: 12px; color: #aaa;">自作ID（8桁以上 / 半角英数字・_のみ）</label>
+                    <input type="text" id="inputPlayerId" placeholder="例: miku_player01" style="width: 100%; padding: 10px; background: #111; border: 1px solid #444; color: #fff; border-radius: 6px; margin-top: 4px;">
+                </div>
+
+                <div id="registerError" style="color: #ff2a6d; font-size: 12px; margin-bottom: 10px; min-height: 18px;"></div>
+
+                <button class="btn primary" style="width: 100%;" onclick="saveAccount()">保存する</button>
+                <button class="btn" style="width: 100%; margin-top: 5px; font-size: 12px;" onclick="closeRegisterModal()">キャンセル</button>
+            </div>
+        </div>
+
+        <!-- 2. ステージ選択画面 -->
+        <div id="screen-select" class="screen">
+            <h2 style="color: #00f2fe; margin-bottom: 10px;">🎵 ステージ選択</h2>
+
+            <!-- ★ 追加：ステージ選択画面のどこからでも一発で難易度を切り替えられるバー -->
+            <div class="global-diff-selector">
+                <button class="global-diff-btn easy" onclick="changeGlobalDifficulty('easy')">EASY</button>
+                <button class="global-diff-btn normal selected" onclick="changeGlobalDifficulty('normal')">NORMAL</button>
+                <button class="global-diff-btn hard" onclick="changeGlobalDifficulty('hard')">HARD</button>
+                <button class="global-diff-btn expert" onclick="changeGlobalDifficulty('expert')">EXPERT</button>
+                <button class="global-diff-btn extreme" onclick="changeGlobalDifficulty('extreme')">Extreme</button>
+            </div>
+
+            <div class="stage-list" id="stageListContainer">
+                <!-- JavaScriptで自動生成 -->
+            </div>
+            <button class="btn" style="margin-top: 15px;" onclick="showScreen('screen-menu')">◀ 戻る</button>
+
+            <!-- 重ねて表示する 難易度選択ポップアップ（モーダル） -->
+            <div id="difficulty-modal">
+                <div class="diff-modal-card">
+                    <h3 id="modalStageTitle" style="color: #00f2fe; font-size: 20px; font-weight: 900;">ステージ名</h3>
+                    <p id="modalStageArtist" style="color: #aaa; font-size: 13px;">アーティスト名</p>
+
+                    <!-- 小さめの丸型難易度ボタン（動的にレベル数字が入ります） -->
+                    <div class="diff-btn-group">
+                        <div class="diff-item">
+                            <button id="diff-num-easy" class="diff-circle-btn easy" onclick="setModalDifficulty('easy')">5</button>
+                            <span class="diff-name">EASY</span>
+                        </div>
+                        <div class="diff-item">
+                            <button id="diff-num-normal" class="diff-circle-btn normal selected" onclick="setModalDifficulty('normal')">12</button>
+                            <span class="diff-name">NORMAL</span>
+                        </div>
+                        <div class="diff-item">
+                            <button id="diff-num-hard" class="diff-circle-btn hard" onclick="setModalDifficulty('hard')">18</button>
+                            <span class="diff-name">HARD</span>
+                        </div>
+                        <div class="diff-item">
+                            <button id="diff-num-expert" class="diff-circle-btn expert" onclick="setModalDifficulty('expert')">25</button>
+                            <span class="diff-name">EXPERT</span>
+                        </div>
+                        <div class="diff-item">
+                            <button id="diff-num-extreme" class="diff-circle-btn extreme" onclick="setModalDifficulty('extreme')">32</button>
+                            <span class="diff-name">Extreme</span>
+                        </div>
+                    </div>
+
+                    <!-- 大きめの青い丸型 プレイボタン -->
+                    <button class="play-start-btn" onclick="confirmPlayStart()">▶</button>
+
+                    <button class="btn" style="width: auto; padding: 6px 16px; font-size: 12px; margin-top: 5px;" onclick="closeDifficultyModal()">キャンセル</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. 設定画面 -->
+        <div id="screen-settings" class="screen">
+            <h2 style="color: #00f2fe; margin-bottom: 15px;">⚙ ゲーム設定</h2>
+            <div style="width: 100%; max-width: 400px; background: #1f1f2e; padding: 20px; border-radius: 8px; margin-bottom: 15px;">
+                <label style="color:#aaa; font-size:13px; margin-bottom:8px; display:block;">ノーツスピード</label>
+                <input type="number" id="settingSpeed" value="400" min="200" max="800" style="width:100%; padding:10px; background:#111; border:1px solid #444; color:#fff; border-radius:4px;">
+            </div>
+            <button class="btn primary" onclick="showScreen('screen-menu')">保存して戻る</button>
+        </div>
+
+        <!-- 4. プレイ画面 -->
+        <div id="screen-play" class="screen">
+            <!-- ★ 追加：Life 0時の周囲暗転＆ピンチ演出オーバーレイ -->
+            <div id="life-zero-overlay"></div>
+
+            <div id="play-hud">
+                <!-- (以下既存のHUDコードが続く) -->
+                <div class="score-text">SCORE: <span id="scoreVal">0</span></div>
+                <div style="display: flex; align-items: center; gap: 15px;">
+                    <div class="life-container">
+                        <div class="life-text">LIFE <span id="lifeVal">1000</span> / 1000</div>
+                        <div class="life-bar-bg">
+                            <div id="lifeBarFill"></div>
+                        </div>
+                    </div>
+                    <!-- 一時停止ボタン -->
+                    <button id="pauseBtn" onclick="openPauseMenu()">❚❚</button>
+                </div>
+            </div>
+
+            <!-- カウントダウン表示 -->
+            <div id="countdown-display">3</div>
+
+            <!-- 一時停止メニューモーダル -->
+            <div id="pause-modal" class="screen" style="background: rgba(0,0,0,0.85); z-index: 200; display: none;">
+                <div style="background: #1a1a29; border: 2px solid #00f2fe; border-radius: 16px; padding: 30px; width: 90%; max-width: 320px; text-align: center; box-shadow: 0 0 30px rgba(0,242,254,0.4);">
+                    <h2 style="color: #00f2fe; margin-bottom: 25px; font-size: 22px; letter-spacing: 2px;">⏸ PAUSE</h2>
+                    
+                    <button class="btn" style="width: 100%; margin: 8px 0; background: #331a26; border-color: #ff2a6d; color: #ff2a6d;" onclick="pauseRetire()">リタイア</button>
+                    <button class="btn" style="width: 100%; margin: 8px 0;" onclick="pauseRetry()">リトライ</button>
+                    <button class="btn primary" style="width: 100%; margin: 8px 0;" onclick="pauseResume()">戻る</button>
+                </div>
+            </div>
+
+            <div id="combo-display-box">
+                <div id="combo-num">0</div>
+                <div id="combo-lbl">COMBO</div>
+            </div>
+
+            <div id="judgment-display"></div>
+            
+            <div id="clear-effect-box">
+                <div id="clearEffectText" class="clear-effect-text">FULL COMBO</div>
+            </div>
+            
+            <canvas id="playCanvas" width="650" height="700"></canvas>
+        </div>
+
+        <!-- 5. リザルト画面 -->
+        <div id="screen-result" class="screen">
+            <div class="result-card">
+                <div class="result-title">🌟 CLEAR RESULT 🌟</div>
+                <div class="result-score" id="resScore">0</div>
+                <div class="result-stats">
+                    <div class="stat-row"><span>PERFECT</span> <span id="resPerfect" style="color:#ffeb3b;">0</span></div>
+                    <div class="stat-row"><span>GREAT</span> <span id="resGreat" style="color:#4caf50;">0</span></div>
+                    <div class="stat-row"><span>GOOD</span> <span id="resGood" style="color:#2196f3;">0</span></div>
+                    <div class="stat-row"><span>MISS</span> <span id="resMiss" style="color:#777;">0</span></div>
+                    <div class="stat-row"><span>MAX COMBO</span> <span id="resMaxCombo">0</span></div>
+                </div>
+                <button class="btn primary" style="width: 100%; max-width: none;" onclick="showScreen('screen-select')">ステージ選択へ戻る</button>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+
+        let hasShownClearEffect = false; // エフェクトが2回表示されるのを防ぐフラグ
+        let lastNoteTime = 0; // 最後のノーツの時刻
+
+// プレイヤー情報管理
+        let currentUser = {
+            name: "ゲスト",
+            id: ""
+        };
+
+        // 起動時にローカルストレージからアカウント情報を読み込む
+        function loadAccount() {
+            const savedData = localStorage.getItem('sekai_current_player');
+            if (savedData) {
+                currentUser = JSON.parse(savedData);
+                document.getElementById('displayPlayerName').innerText = currentUser.name;
+                document.getElementById('displayPlayerId').innerText = `@${currentUser.id}`;
+            } else {
+                openRegisterModal();
+            }
+        }
+
+        function openRegisterModal() {
+            document.getElementById('inputPlayerName').value = currentUser.id ? currentUser.name : '';
+            document.getElementById('inputPlayerId').value = currentUser.id || '';
+            document.getElementById('registerError').innerText = '';
+            document.getElementById('register-modal').classList.add('active');
+        }
+
+        function closeRegisterModal() {
+            document.getElementById('register-modal').classList.remove('active');
+        }
+
+        // アカウント保存＆ID重複・バリデーションチェック
+        function saveAccount() {
+            const name = document.getElementById('inputPlayerName').value.trim();
+            const id = document.getElementById('inputPlayerId').value.trim();
+            const errorElement = document.getElementById('registerError');
+
+            if (!name) {
+                errorElement.innerText = "プレイヤー名を入力してください。";
+                return;
+            }
+
+            // IDバリデーションルール: 8桁以上、半角英数字とアンダースコア(_)のみ
+            const idRegex = /^[a-zA-Z0-9_]{8,}$/;
+            if (!idRegex.test(id)) {
+                errorElement.innerText = "IDは8桁以上の半角英数字・記号(_)で入力してください。";
+                return;
+            }
+
+            // ★ 登録済みIDのリスト（データベース代わり）を取得
+            let registeredUsers = JSON.parse(localStorage.getItem('sekai_registered_users') || '[]');
+
+            // ★ 「自分以外の誰か」がすでにそのIDを使っていないかをチェック
+            // （※自分が現在使っているIDへの変更であれば、被り判定から除外します）
+            const isIdTaken = registeredUsers.some(user => user.id === id && user.id !== currentUser.id);
+
+            if (isIdTaken) {
+                errorElement.innerText = "そのIDはすでに使用されています。別のIDを指定してください。";
+                return;
+            }
+
+            // 既存のリストから自分の古いIDデータを削除（ID変更に対応するため）
+            registeredUsers = registeredUsers.filter(user => user.id !== currentUser.id && user.id !== id);
+
+            // 新しいデータを追加して保存
+            currentUser = { name: name, id: id };
+            registeredUsers.push(currentUser);
+
+            localStorage.setItem('sekai_current_player', JSON.stringify(currentUser));
+            localStorage.setItem('sekai_registered_users', JSON.stringify(registeredUsers));
+
+            document.getElementById('displayPlayerName').innerText = currentUser.name;
+            document.getElementById('displayPlayerId').innerText = `@${currentUser.id}`;
+
+            closeRegisterModal();
+        }
+
+        // ページ読み込み時にアカウントロードを実行
+        window.addEventListener('DOMContentLoaded', loadAccount);
+
+        // ステージデータ（各難易度のJSONパスを difficulties で指定します）
+        const STAGES = [
+            {
+                title: "ステージ 1",
+                artist: "カスタム楽曲 1",
+                music: "stage1/music.wav",
+                image: "stage1/cover.png",
+                // ★ 各難易度のレベル数字（自由にステージごとに変更可能！）
+                levels: {
+                    easy: 5,
+                    normal: 12,
+                    hard: 18,
+                    expert: 26,
+                    extreme: 31
+                },
+                difficulties: {
+                    easy: "stage1/chart_easy.json",
+                    normal: "stage1/chart_normal.json",
+                    hard: "stage1/chart_hard.json",
+                    expert: "stage1/chart_expert.json",
+                    extreme: "stage1/chart_extreme.json"
+                }
+            },
+            {
+                title: "ステージ 2",
+                artist: "カスタム楽曲 2",
+                music: "stage2/music.mp3",
+                image: "stage2/cover.jpg",
+                // ★ ステージ2用の独自レベル設定！
+                levels: {
+                    easy: 7,
+                    normal: 14,
+                    hard: 21,
+                    expert: 29,
+                    extreme: 37 // ← ステージ2のEXTREMEだけ37にする例
+                },
+                difficulties: {
+                    easy: "stage2/chart_easy.json",
+                    normal: "stage2/chart.json",
+                    hard: "stage2/chart_hard.json",
+                    expert: "stage2/chart_expert.json",
+                    extreme: "stage2/chart_extreme.json"
+                }
+            }
+        ];
+
+        // 画面遷移管理
+        function showScreen(screenId) {
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+            document.getElementById(screenId).classList.add('active');
+            if (screenId === 'screen-play') {
+                startGame();
+            } else {
+                isPlaying = false;
+                if (audio) audio.pause();
+            }
+        }
+
+        // ステージリスト生成（ジャケット画像・難易度バッジ対応版）
+        const stageListContainer = document.getElementById('stageListContainer');
+        STAGES.forEach((stage, index) => {
+            const card = document.createElement('div');
+            card.className = 'stage-card';
+            
+            const imgPath = stage.image || 'https://via.placeholder.com/150/1a1a29/00f2fe?text=MUSIC';
+            
+            // デフォルト難易度（normal）のレベル数字を取得
+            const defaultDiff = stage.selectedDiff || 'normal';
+            const defaultLevel = stage.levels ? stage.levels[defaultDiff] : 10;
+
+            card.innerHTML = `
+                <img src="${imgPath}" class="stage-cover" alt="ジャケット" onerror="this.src='https://via.placeholder.com/150/1a1a29/00f2fe?text=MUSIC'">
+                <div class="stage-info">
+                    <h3>${stage.title}</h3>
+                    <p>🎵 ${stage.artist}</p>
+                </div>
+                <!-- ★ ステージの横に表示する難易度バッジ -->
+                <div id="stage-badge-${index}" class="stage-diff-badge ${defaultDiff}">
+                    ${defaultLevel}
+                </div>
+                <button class="btn primary" style="width: auto; padding: 10px 20px; margin:0; font-size:13px; border-radius: 20px;">PLAY</button>
+            `;
+            card.addEventListener('click', () => {
+                selectedStage = stage;
+                selectedStageIndex = index; // ★ どのステージを開いたかインデックスを保持
+                openDifficultyModal(stage);
+            });
+            stageListContainer.appendChild(card);
+        });
+
+        // 縦画面チェック
+        function checkOrientation() {
+            const warning = document.getElementById('orientation-warning');
+            if (window.innerHeight > window.innerWidth && window.innerWidth < 900) {
+                warning.style.display = 'flex';
+            } else {
+                warning.style.display = 'none';
+            }
+        }
+        window.addEventListener('resize', checkOrientation);
+        window.addEventListener('load', checkOrientation);
+
+        // ゲームエンジン
+        const canvas = document.getElementById('playCanvas');
+        const ctx = canvas.getContext('2d');
+        const judgmentDisplay = document.getElementById('judgment-display');
+
+        const CANVAS_WIDTH = 650;
+        const CANVAS_HEIGHT = 700;
+        const LANE_COUNT = 6;
+        const LANE_WIDTH = 90;
+        const START_X = (CANVAS_WIDTH - (LANE_WIDTH * LANE_COUNT)) / 2;
+        const JUDGE_Y = 580;
+        let NOTE_SPEED = 400;
+
+        let audio = new Audio();
+        let selectedStage = STAGES[0];
+        let selectedStageIndex = 0; // ★ 現在選択中のステージのインデックス
+        let selectedDifficulty = 'normal';
+        let playNotes = [];
+        let isPlaying = false;
+        let isPaused = false; // ★ 一時停止中フラグ
+        let stageEndTime = 0;
+
+        let score = 0;
+        let combo = 0;
+        let maxCombo = 0;
+        let life = 1000;
+        let stats = { perfect: 0, great: 0, good: 0, miss: 0 };
+
+        const activeLanes = [false, false, false, false, false, false];
+        const activeTouches = {};
+        const keyMap = { 
+            'KeyS': 0, 'KeyD': 1, 'KeyF': 2, 
+            'KeyJ': 3, 'KeyK': 4, 'KeyL': 5 
+        };
+        const laneColors = ['#ff2a6d', '#05d9e8', '#ff2a6d', '#ff2a6d', '#05d9e8', '#ff2a6d'];
+
+        async function startGame() {
+            NOTE_SPEED = parseFloat(document.getElementById('settingSpeed').value) || 400;
+            score = 0;
+            combo = 0;
+            maxCombo = 0;
+            life = 1000; // ★ ライフリセット
+            stats = { perfect: 0, great: 0, good: 0, miss: 0 };
+            hasShownClearEffect = false;
+            isPaused = false; // ★ 初期化
+
+            // ★ 追加：ライフ0演出のエフェクトをリセット
+            const lifeOverlay = document.getElementById('life-zero-overlay');
+            if (lifeOverlay) lifeOverlay.classList.remove('active');
+            // ★ 追加：2回目以降も確実に最初から非表示＆不透明度をリセットする
+            const comboContainer = document.getElementById('combo-display-box');
+            comboContainer.style.opacity = '0';
+            comboContainer.style.display = 'none';
+
+            judgmentDisplay.style.opacity = '0';
+            judgmentDisplay.innerText = '';
+
+            // ★ エフェクト表示領域をリセットして隠す
+            const effectBox = document.getElementById('clear-effect-box');
+            if (effectBox) effectBox.classList.remove('show');
+
+            updateHUD();
+            judgmentDisplay.innerText = '';
+
+            try {
+                // ★ 選択された難易度のJSONファイルを動的に読み込む
+                const chartPath = selectedStage.difficulties[selectedDifficulty];
+                const res = await fetch(chartPath);
+                const data = await res.json();
+                playNotes = data.map(n => ({ ...n, status: 'waiting' }));
+
+                if (playNotes.length > 0) {
+                    lastNoteTime = Math.max(...playNotes.map(n => n.type === 'hold' ? n.time + n.duration : n.time));
+                    stageEndTime = lastNoteTime + 3.0; // 終了まで3秒の猶予
+                } else {
+                    lastNoteTime = 2.0;
+                    stageEndTime = 5.0;
+                }
+
+                audio.src = selectedStage.music;
+                audio.load();
+                await audio.play();
+                isPlaying = true;
+            } catch (err) {
+                console.error("ステージ読み込みエラー:", err);
+                alert("ステージの読み込みに失敗しました。ファイルパスを確認してください。");
+                showScreen('screen-select');
+            }
+        }
+
+        function drawNoteObject(note, currentTime) {
+            let startLane = note.lane;
+            let endLane = note.endLane !== undefined ? note.endLane : startLane;
+            let minLane = Math.min(startLane, endLane);
+            let maxLane = Math.max(startLane, endLane);
+
+            let startX = START_X + minLane * LANE_WIDTH;
+            let totalWidth = (maxLane - minLane + 1) * LANE_WIDTH;
+
+            let isHolding = (note.status === 'holding');
+            let y = isHolding ? JUDGE_Y : JUDGE_Y - ((note.time - currentTime) * NOTE_SPEED);
+
+            let isCrit = (note.type === 'crit');
+            let noteColor = isCrit ? '#ffeb3b' : laneColors[minLane];
+
+            if (note.type === 'tap' || note.type === 'crit') {
+                if (y > -200 && y < CANVAS_HEIGHT + 100) {
+                    ctx.fillStyle = noteColor;
+                    ctx.fillRect(startX + 4, y - 10, totalWidth - 8, 20);
+                    ctx.fillStyle = isCrit ? '#333' : '#fff';
+                    ctx.fillRect(startX + 10, y - 4, totalWidth - 20, 8);
+                }
+            } else if (note.type === 'hold') {
+                let tailTime = note.time + note.duration;
+                let tailY = JUDGE_Y - ((tailTime - currentTime) * NOTE_SPEED);
+                let endStartX = START_X + minLane * LANE_WIDTH;
+                let endTotalWidth = (maxLane - minLane + 1) * LANE_WIDTH;
+
+                let isVisible = isHolding || (
+                    (y > -200 && y < CANVAS_HEIGHT + 100) ||
+                    (tailY > -200 && tailY < CANVAS_HEIGHT + 100) ||
+                    (y >= CANVAS_HEIGHT + 100 && tailY <= -200) ||
+                    (y <= -200 && tailY >= CANVAS_HEIGHT + 100)
+                );
+
+                if (isVisible) {
+                    ctx.fillStyle = laneColors[minLane];
+                    ctx.globalAlpha = 0.5;
+                    ctx.beginPath();
+                    ctx.moveTo(startX + 10, y);
+                    ctx.lineTo(startX + totalWidth - 10, y);
+                    ctx.lineTo(endStartX + endTotalWidth - 10, tailY);
+                    ctx.lineTo(endStartX + 10, tailY);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.globalAlpha = 1.0;
+
+                    if (!isHolding) {
+                        ctx.fillStyle = laneColors[minLane];
+                        ctx.fillRect(startX + 4, y - 10, totalWidth - 8, 20);
+                        ctx.fillStyle = '#fff';
+                        ctx.fillRect(startX + 10, y - 4, totalWidth - 20, 8);
+                    }
+
+                    ctx.fillStyle = '#fff';
+                    ctx.fillRect(endStartX + 4, tailY - 6, endTotalWidth - 8, 12);
+                }
+            } else if (note.type === 'flick') {
+                if (y > -200 && y < CANVAS_HEIGHT + 100) {
+                    ctx.fillStyle = '#ff2a6d';
+                    ctx.fillRect(startX + 4, y - 12, totalWidth - 8, 24);
+                    
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    let centerX = startX + totalWidth / 2;
+                    let dir = note.flickDir || 'up';
+                    if (dir === 'up') {
+                        ctx.moveTo(centerX, y - 18);
+                        ctx.lineTo(centerX - 10, y - 6);
+                        ctx.lineTo(centerX + 10, y - 6);
+                    } else if (dir === 'left') {
+                        ctx.moveTo(centerX - 12, y);
+                        ctx.lineTo(centerX + 2, y - 10);
+                        ctx.lineTo(centerX + 2, y + 10);
+                    } else if (dir === 'right') {
+                        ctx.moveTo(centerX + 12, y);
+                        ctx.lineTo(centerX - 2, y - 10);
+                        ctx.lineTo(centerX - 2, y + 10);
+                    }
+                    ctx.fill();
+                }
+            }
+        }
+
+        function loop() {
+            ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            let currentTime = isPlaying ? audio.currentTime : 0;
+
+            for (let i = 0; i < LANE_COUNT; i++) {
+                let x = START_X + i * LANE_WIDTH;
+                let isActive = (isPlaying && !isPaused && (activeLanes[i] || Object.values(activeTouches).includes(i)));
+                ctx.fillStyle = isActive ? 'rgba(0, 242, 254, 0.15)' : '#1c1c2b';
+                ctx.fillRect(x, 0, LANE_WIDTH, CANVAS_HEIGHT);
+                ctx.strokeStyle = isActive ? '#00f2fe' : '#2d2d42';
+                ctx.lineWidth = isActive ? 3 : 2;
+                ctx.strokeRect(x, 0, LANE_WIDTH, CANVAS_HEIGHT);
+            }
+
+            ctx.strokeStyle = '#00f2fe';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(START_X, JUDGE_Y);
+            ctx.lineTo(START_X + LANE_WIDTH * LANE_COUNT, JUDGE_Y);
+            ctx.stroke();
+
+            if (isPlaying) {
+                playNotes.forEach(note => {
+                    if (note.status === 'completed') {
+                        return;
+                    }
+
+                    // ★ 1. ミス判定やステータス更新は「一時停止中ではない（isPaused === false）」ときだけ進める
+                    if (!isPaused) {
+                        let endTime = note.type === 'hold' ? note.time + note.duration : note.time;
+
+                        if (note.status === 'holding') {
+                            if (currentTime > endTime + 0.18) {
+                                note.status = 'missed'; combo = 0; stats.miss++;
+                                life = Math.max(0, life - 40);
+                                showJudgment('MISS', '#777'); updateHUD(); return;
+                            }
+                        } else {
+                            let timeToHit = note.time - currentTime;
+                            let y = JUDGE_Y - (timeToHit * NOTE_SPEED);
+
+                            if (note.type === 'hold') {
+                                if (currentTime > note.time + 0.18 && note.status === 'waiting') {
+                                    note.status = 'missed'; combo = 0; stats.miss++;
+                                    life = Math.max(0, life - 40);
+                                    showJudgment('MISS', '#777'); updateHUD();
+                                }
+                                if (currentTime > endTime + 0.18 && note.status !== 'completed') {
+                                    note.status = 'missed';
+                                }
+                            } else {
+                                if (y > JUDGE_Y + 50 && note.status === 'waiting') {
+                                    note.status = 'missed'; combo = 0; stats.miss++;
+                                    life = Math.max(0, life - 40);
+                                    showJudgment('MISS', '#777'); updateHUD(); return;
+                                }
+                            }
+                        }
+                    }
+
+                    // ★ 2. ノーツの描画は、一時停止中（ポーズ中・カウントダウン中）であっても常に実行する！
+                    drawNoteObject(note, currentTime);
+                });
+
+                // 演出や終了判定も一時停止中ではないときだけ進める
+                if (!isPaused) {
+                    if (currentTime >= lastNoteTime + 0.5) {
+                        document.getElementById('combo-display-box').style.opacity = '0';
+                    }
+
+                    if (currentTime >= lastNoteTime + 1.0 && !hasShownClearEffect) {
+                        hasShownClearEffect = true;
+                        judgmentDisplay.style.opacity = '0';
+                        checkAndShowClearEffect();
+                    }
+
+                    if (currentTime >= stageEndTime) {
+                        showResultScreen();
+                    }
+                }
+            }
+
+            requestAnimationFrame(loop);
+        }
+
+        function pressLane(lane) {
+            if (!isPlaying || isPaused) return; // ★ 一時停止中・カウントダウン中は入力を無効化
+            activeLanes[lane] = true;
+            let currentTime = audio.currentTime;
+
+            // ★ 通常ノーツ（始点タイミング）または 途中復帰可能なホールドノーツを探す
+            let targetNote = playNotes.find(n => {
+                let startLane = n.lane;
+                let endLane = n.endLane !== undefined ? n.endLane : startLane;
+                let inLane = (lane >= startLane && lane <= endLane);
+
+                // タップ / フリック / クリティカルの場合（始点時間付近）
+                if (n.type !== 'hold') {
+                    return n.status === 'waiting' && inLane && Math.abs(n.time - currentTime) <= 0.18;
+                }
+
+                // ホールドノーツの場合：始点前（通常着地）または 途中復帰（始点～終点の間でまだ終わっていない）
+                let holdEndTime = n.time + n.duration;
+                let isNormalStart = (n.status === 'waiting' && Math.abs(n.time - currentTime) <= 0.18);
+                let isRehold = ((n.status === 'waiting' || n.status === 'missed') && currentTime >= n.time && currentTime <= holdEndTime);
+
+                return inLane && (isNormalStart || isRehold);
+            });
+
+            if (targetNote) {
+                let diff = Math.abs(targetNote.time - currentTime);
+                let [pts, jText, jCol] = getRating(diff);
+                let isCrit = (targetNote.type === 'crit');
+                if (isCrit) pts *= 1.5;
+                
+                if (targetNote.type === 'tap' || targetNote.type === 'flick' || targetNote.type === 'crit') {
+                    targetNote.status = 'completed';
+                    score += Math.round(pts);
+                    
+                    if (diff < 0.05) stats.perfect++;
+                    else if (diff < 0.10) stats.great++;
+                    else stats.good++;
+
+                    if (diff < 0.10) {
+                        combo++;
+                        if (combo > maxCombo) maxCombo = combo;
+                    } else {
+                        combo = 0;
+                        jText = 'GOOD';
+                        jCol = '#2196f3';
+                    }
+                    showJudgment(isCrit ? 'CRITICAL!' : jText, isCrit ? '#ffeb3b' : jCol);
+                } else {
+                    // ★ ホールドノーツの押し直し/開始処理
+                    targetNote.status = 'holding';
+                    showJudgment('HOLD...', '#00f2fe');
+                }
+                updateHUD();
+            }
+        }
+
+        function releaseLane(lane) {
+            if (!isPlaying || isPaused) return; // ★ 一時停止中・カウントダウン中は入力を無効化
+            activeLanes[lane] = false;
+            let currentTime = audio.currentTime;
+
+            let holdingNote = playNotes.find(n => n.status === 'holding');
+            if (holdingNote) {
+                let startLane = holdingNote.lane;
+                let endLane = (holdingNote.endLane !== undefined) ? holdingNote.endLane : startLane;
+                let minLane = Math.min(startLane, endLane);
+                let maxLane = Math.max(startLane, endLane);
+
+                if (lane >= minLane && lane <= maxLane) {
+                    let isAnyHoldLaneActive = false;
+                    for (let i = minLane; i <= maxLane; i++) {
+                        if (activeLanes[i] || Object.values(activeTouches).includes(i)) {
+                            isAnyHoldLaneActive = true;
+                            break;
+                        }
+                    }
+
+                    if (isAnyHoldLaneActive) return;
+
+                    let endTime = holdingNote.time + holdingNote.duration;
+                    let diff = Math.abs(endTime - currentTime);
+
+                    if (diff < 0.18) {
+                        holdingNote.status = 'completed';
+                        let [pts, jText, jCol] = getRating(diff);
+                        score += Math.round(pts + 300);
+                        
+                        if (diff < 0.05) stats.perfect++;
+                        else if (diff < 0.10) stats.great++;
+                        else stats.good++;
+
+                        if (diff < 0.10) {
+                            combo++;
+                            if (combo > maxCombo) maxCombo = combo;
+                        } else {
+                            combo = 0;
+                            jText = 'GOOD';
+                            jCol = '#2196f3';
+                        }
+                        showJudgment(jText, jCol);
+                    } else {
+                        holdingNote.status = 'missed';
+                        combo = 0;
+                        stats.miss++;
+                        life = Math.max(0, life - 40); // ★ ライフ-40
+                        showJudgment('MISS', '#777');
+                    }
+                    updateHUD();
+                }
+            }
+        }
+
+        function getRating(diff) {
+            if (diff < 0.05) return [1000, 'PERFECT!', '#ffeb3b'];
+            if (diff < 0.10) return [700, 'GREAT', '#4caf50'];
+            return [300, 'GOOD', '#2196f3'];
+        }
+
+        // タッチ操作
+        canvas.addEventListener('touchstart', handleTouch, { passive: false });
+        canvas.addEventListener('touchmove', handleTouch, { passive: false });
+        canvas.addEventListener('touchend', handleTouchEnd, { passive: false });
+        canvas.addEventListener('touchcancel', handleTouchEnd, { passive: false });
+
+        function handleTouch(e) {
+            if (!isPlaying) return;
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = CANVAS_WIDTH / rect.width;
+
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                let t = e.changedTouches[i];
+                let touchX = (t.clientX - rect.left) * scaleX;
+                if (touchX >= START_X && touchX <= START_X + LANE_WIDTH * LANE_COUNT) {
+                    let lane = Math.floor((touchX - START_X) / LANE_WIDTH);
+                    activeTouches[t.identifier] = lane;
+                    pressLane(lane);
+                }
+            }
+        }
+
+        function handleTouchEnd(e) {
+            if (!isPlaying) return;
+            e.preventDefault();
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                let t = e.changedTouches[i];
+                let lane = activeTouches[t.identifier];
+                if (lane !== undefined) {
+                    releaseLane(lane);
+                    delete activeTouches[t.identifier];
+                }
+            }
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if (e.repeat) return;
+            let lane = keyMap[e.code];
+            if (lane !== undefined) pressLane(lane);
+        });
+
+        window.addEventListener('keyup', (e) => {
+            let lane = keyMap[e.code];
+            if (lane !== undefined) releaseLane(lane);
+        });
+
+        function showJudgment(text, color) {
+            judgmentDisplay.innerText = text;
+            judgmentDisplay.style.color = color;
+            judgmentDisplay.style.opacity = '1'; // ★ 叩いた瞬間にパッと表示する（自動で消さない）
+        }
+
+        function updateHUD() {
+            document.getElementById('scoreVal').innerText = score;
+            
+            // ★ ライフ数値とライフバーの更新
+            document.getElementById('lifeVal').innerText = life;
+            const lifeBarFill = document.getElementById('lifeBarFill');
+            const lifePercent = (life / 1000) * 100;
+            lifeBarFill.style.width = lifePercent + '%';
+
+            // ライフが少なく（200以下）なったら赤色グラデーションに変化
+            if (life <= 200) {
+                lifeBarFill.style.background = 'linear-gradient(90deg, #ff2a6d, #ff6699)';
+            } else {
+                lifeBarFill.style.background = 'linear-gradient(90deg, #00f2fe, #4facfe)';
+            }
+
+            const comboContainer = document.getElementById('combo-display-box');
+            const comboNum = document.getElementById('combo-num');
+            
+            if (combo > 0) {
+                comboContainer.style.display = 'block';
+                comboContainer.style.opacity = '1';
+                comboNum.innerText = combo;
+            } else {
+                comboContainer.style.opacity = '0';
+            }
+
+            // ★ 追加：ライフが0になった時の周辺暗転＆ピンチ演出の切り替え
+            const lifeOverlay = document.getElementById('life-zero-overlay');
+            if (lifeOverlay) {
+                if (life === 0) {
+                    lifeOverlay.classList.add('active');
+                } else {
+                    lifeOverlay.classList.remove('active');
+                }
+            }
+        }
+
+        // ★ 一時停止メニューを開く
+        function openPauseMenu() {
+            // ★ 追加：プレイ中であっても、最後のノーツの時刻（lastNoteTime）を超えていたらボタンを押しても反応させない
+            if (!isPlaying || isPaused || (audio && audio.currentTime > lastNoteTime)) return;
+            isPaused = true;
+            audio.pause();
+            document.getElementById('pause-modal').style.display = 'flex';
+        }
+
+        // リタイア（ステージ選択画面に戻る）
+        function pauseRetire() {
+            isPaused = false;
+            document.getElementById('pause-modal').style.display = 'none';
+            showScreen('screen-select');
+        }
+
+        // リトライ（最初からやり直す）
+        function pauseRetry() {
+            isPaused = false;
+            document.getElementById('pause-modal').style.display = 'none';
+            
+            // ★ 追加：リトライ時に前回の音声の再生位置やバッファを完全にリセットする
+            if (audio) {
+                audio.pause();
+                audio.currentTime = 0;
+            }
+            
+            startGame();
+        }
+
+        // ★ 難易度を選んだときの処理
+        function selectDifficulty(diff) {
+            selectedDifficulty = diff;
+            
+            // 選んだ難易度のJSONが設定されているかチェック
+            if (!selectedStage.difficulties[diff]) {
+                alert("この難易度の譜面データ（JSON）がまだ用意されていません！");
+                return;
+            }
+            
+            showScreen('screen-play'); // プレイ画面へ進む（自動で startGame が呼ばれます）
+        }
+
+        // 戻る（3秒カウントダウンしてからダイレクトに再開）
+        function pauseResume() {
+            document.getElementById('pause-modal').style.display = 'none';
+            
+            const cdDisplay = document.getElementById('countdown-display');
+            cdDisplay.style.display = 'block';
+            
+            let count = 3;
+            cdDisplay.innerText = count; // 最初は「3」を表示
+            
+            let timer = setInterval(() => {
+                count--;
+                if (count > 0) {
+                    cdDisplay.innerText = count; // 「2」「1」を表示
+                } else {
+                    // count が 0 になった瞬間（「1」を表示して1秒後）に「GO!」を出さず即座に再開
+                    clearInterval(timer);
+                    cdDisplay.style.display = 'none';
+                    isPaused = false;
+                    audio.play(); // 音声とゲームを再開
+                }
+            }, 1000);
+        }
+
+        // ★ クリア/フィニッシュ演出判定処理
+        function checkAndShowClearEffect() {
+            const effectBox = document.getElementById('clear-effect-box');
+            const effectText = document.getElementById('clearEffectText');
+
+            // 1. ALL PERFECT 判定 (PERFECTのみ & ライフ > 0)
+            if (stats.great === 0 && stats.good === 0 && stats.miss === 0 && stats.perfect > 0 && life > 0) {
+                effectText.innerText = "ALL PERFECT!!";
+                effectText.className = "clear-effect-text text-all-perfect";
+                effectBox.classList.add('show');
+            } 
+            // 2. FULL COMBO 判定 (GOOD, MISS が 0 & ライフ > 0)
+            else if (stats.good === 0 && stats.miss === 0 && (stats.perfect > 0 || stats.great > 0) && life > 0) {
+                effectText.innerText = "FULL COMBO!";
+                effectText.className = "clear-effect-text text-full-combo";
+                effectBox.classList.add('show');
+            }
+            // 3. ライフが 0 の場合は「STAGE FINISH」
+            else if (life === 0) {
+                effectText.innerText = "STAGE FINISH";
+                effectText.className = "clear-effect-text text-stage-finish";
+                effectBox.classList.add('show');
+            }
+            // 4. クリア（GOODやMISSがあったがライフ残量あり）
+            else {
+                effectText.innerText = "STAGE CLEAR";
+                effectText.className = "clear-effect-text text-stage-clear";
+                effectBox.classList.add('show');
+            }
+        }
+
+        // ★ 全ステージの難易度バッジ・選択状態を一括変更する関数
+        function changeGlobalDifficulty(diff) {
+            selectedDifficulty = diff;
+
+            // 1. 全ステージデータの選択難易度を更新
+            STAGES.forEach(stage => {
+                stage.selectedDiff = diff;
+            });
+
+            // 2. すべてのステージカードの横にあるバッジの表示を一括更新
+            STAGES.forEach((stage, index) => {
+                const badgeEl = document.getElementById(`stage-badge-${index}`);
+                if (badgeEl) {
+                    badgeEl.className = `stage-diff-badge ${diff}`;
+                    const lvl = stage.levels || {};
+                    badgeEl.innerText = lvl[diff] || '?';
+                }
+            });
+
+            // 3. ステージ選択画面上の難易度バーの光るスタイルを更新
+            document.querySelectorAll('.global-diff-btn').forEach(btn => {
+                btn.classList.remove('selected');
+            });
+            const activeGlobalBtn = document.querySelector(`.global-diff-btn.${diff}`);
+            if (activeGlobalBtn) {
+                activeGlobalBtn.classList.add('selected');
+            }
+
+            // 4. モーダル内の選択状態も同期
+            setModalDifficulty(diff, false); // リカーシブ（ループ）防止のため第二引数にfalse
+        }
+
+
+        // 難易度選択ポップアップを開く
+        function openDifficultyModal(stage) {
+            document.getElementById('modalStageTitle').innerText = stage.title;
+            document.getElementById('modalStageArtist').innerText = `🎵 ${stage.artist}`;
+            
+            const lvl = stage.levels || { easy: 5, normal: 10, hard: 15, expert: 20, extreme: 30 };
+            document.getElementById('diff-num-easy').innerText = lvl.easy || '?';
+            document.getElementById('diff-num-normal').innerText = lvl.normal || '?';
+            document.getElementById('diff-num-hard').innerText = lvl.hard || '?';
+            document.getElementById('diff-num-expert').innerText = lvl.expert || '?';
+            document.getElementById('diff-num-extreme').innerText = lvl.extreme || '?';
+
+            // ★ 現在選択されている全体難易度（selectedDifficulty）をポップアップに反映
+            setModalDifficulty(selectedDifficulty, false);
+            
+            document.getElementById('difficulty-modal').style.display = 'flex';
+        }
+
+        // ポップアップを閉じる（キャンセル時）
+        function closeDifficultyModal() {
+            document.getElementById('difficulty-modal').style.display = 'none';
+        }
+
+        // 丸型難易度ボタンを選択して光らせる処理
+        function setModalDifficulty(diff, isFromModal = true) {
+            selectedDifficulty = diff;
+            
+            // ★ モーダル内で難易度ボタンが押された場合、すべてのステージのバッジも一括変更！
+            if (isFromModal) {
+                changeGlobalDifficulty(diff);
+            }
+            
+            // モーダル内のボタン選択状態を光らせる
+            document.querySelectorAll('.diff-circle-btn').forEach(btn => {
+                btn.classList.remove('selected');
+            });
+            
+            const activeBtn = document.querySelector(`.diff-circle-btn.${diff}`);
+            if (activeBtn) {
+                activeBtn.classList.add('selected');
+            }
+        }
+
+        // 大きな▶ボタンを押して決定＆ゲーム開始！
+        function confirmPlayStart() {
+            // 選択した難易度のJSONが存在するかチェック
+            if (!selectedStage.difficulties || !selectedStage.difficulties[selectedDifficulty]) {
+                alert("選択した難易度の譜面データ（JSON）がまだ用意されていません！");
+                return;
+            }
+
+            closeDifficultyModal();
+            showScreen('screen-play'); // プレイ画面へ切り替えてスタート！
+        }
+
+        function showResultScreen() {
+            isPlaying = false;
+            audio.pause();
+
+            // ★ 追加：リザルト画面に移る時にすべてのレーンの光りを強制的にオフにする
+            activeLanes.fill(false);
+            for (let key in activeTouches) {
+                delete activeTouches[key];
+            }
+
+            document.getElementById('resScore').innerText = score;
+            document.getElementById('resPerfect').innerText = stats.perfect;
+            document.getElementById('resGreat').innerText = stats.great;
+            document.getElementById('resGood').innerText = stats.good;
+            document.getElementById('resMiss').innerText = stats.miss;
+            document.getElementById('resMaxCombo').innerText = maxCombo;
+            
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+            document.getElementById('screen-result').classList.add('active');
+            document.getElementById('combo-display-box').style.display = 'none';
+        }
+
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
