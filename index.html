@@ -1022,7 +1022,7 @@
                 },
                 difficulties: {
                     easy: "stage2/chart_easy.json",
-                    normal: "stage2/chart.json",
+                    normal: "stage2/chart_normal.json",
                     hard: "stage2/chart_hard.json",
                     expert: "stage2/chart_expert.json",
                     extreme: "stage2/chart_extreme.json"
@@ -1048,6 +1048,27 @@
                     expert: "stage3/chart_expert.json",
                     extreme: "stage3/chart_extreme.json"
                 }
+            },
+            {
+                title: "ステージ 4",
+                artist: "カスタム楽曲 4",
+                music: "stage4/music.mp3",
+                image: "stage4/cover.png",
+                // ★ ステージ4用の独自レベル設定！
+                levels: {
+                    easy: 7,
+                    normal: 14,
+                    hard: 21,
+                    expert: 29,
+                    extreme: 37 // ← ステージ4のEXTREMEだけ37にする例
+                },
+                difficulties: {
+                    easy: "stage4/chart_easy.json",
+                    normal: "stage4/chart_normal.json",
+                    hard: "stage4/chart_hard.json",
+                    expert: "stage4/chart_expert.json",
+                    extreme: "stage4/chart_extreme.json"
+                }
             }
         ];
 
@@ -1071,6 +1092,7 @@
                 const effectBox = document.getElementById('clear-effect-box');
                 if (effectBox) effectBox.classList.remove('show');
                 if (audio) audio.pause();
+                clearJudgeEffects();
                 resetLifeOverlay();
             }
         }
@@ -1132,16 +1154,19 @@
         const judgmentDisplay = document.getElementById('judgment-display');
 
         const LANE_COUNT = 6;
-        const BASE_JUDGE_DISTANCE = 580; // NOTE_SPEED(px/s) を到達時間へ換算する基準距離
-        const DEPTH_POWER = 1.95;        // > 1 で奥から手前へ緩やかに加速する非線形カーブ
+        const BASE_JUDGE_DISTANCE = 580;
+
+        // ノーツの加速カーブ設定
+        // 数値を大きくすると手前に来るほど加速が強くなる
+        const DEPTH_ACCEL = 2.5;
         const JUDGE_WINDOW = 0.18;       // GOOD〜PERFECTの受付幅(秒)
         const BAD_WINDOW = 0.25;         // BAD判定の受付幅(秒・早すぎ/遅すぎ)
-        const BAD_DAMAGE = 20;           // BAD判定のライフ減少量
+        const BAD_DAMAGE = 40;           // BAD判定のライフ減少量
         const FLICK_MIN_DISTANCE = 26;   // スマホのフリック判定に必要な最小スワイプ距離(px)
         const HOLD_RELEASE_GRACE = 0.1;  // 指を離してから復帰できる猶予時間(秒)
         const HOLD_SUPPRESS_WINDOW = 0.2; // 離した時点から0.3秒判定のMISSを無効化する範囲(秒)
         const HOLD_TICK_INTERVAL = 0.3;  // ロングノーツのスコア/コンボ/MISS判定間隔(秒・始点基準)
-        const HOLD_DAMAGE = 40;          // ロングノーツ各判定のライフ減少量
+        const HOLD_DAMAGE = 60;          // ロングノーツ各判定のライフ減少量
         const HOLD_EPS = 1e-4;           // 浮動小数誤差吸収用
         let NOTE_SPEED = 400;
 
@@ -1170,24 +1195,51 @@
             canvas.height = Math.round(viewH * dpr);
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-            TOP_Y = Math.round(viewH * 0.14);
-            JUDGE_Y = Math.round(viewH * 0.83);
+            // どの横画面比率でもレーンが引き延ばされないよう、16:9基準のステージ領域に固定
+            const TARGET_ASPECT = 16 / 9;
+            const stageW = Math.min(viewW, viewH * TARGET_ASPECT);
+            const stageH = stageW / TARGET_ASPECT;
+            const stageTop = (viewH - stageH) / 2;
+
+            TOP_Y = Math.round(stageTop + stageH * 0.04);
+            JUDGE_Y = Math.round(stageTop + stageH * 0.765);
             BOTTOM_Y = viewH;
-            JUDGE_WIDTH = Math.min(viewW * 0.92, viewH * 1.56);
-            TOP_WIDTH = JUDGE_WIDTH * 0.24;
+            JUDGE_WIDTH = stageW * 0.78;
+            TOP_WIDTH = JUDGE_WIDTH * 0.05;
             LANE_CENTER_X = viewW / 2;
         }
         window.addEventListener('resize', resizePlayCanvas);
         window.addEventListener('orientationchange', () => setTimeout(resizePlayCanvas, 100));
         window.addEventListener('load', resizePlayCanvas);
 
-        // 進行度 p (0=奥スポーン, 1=判定ライン) -> 奥行き depth の非線形変換
-        function progressToDepth(p) {
-            if (p <= 0) return 0;
-            if (p <= 1) return Math.pow(p, DEPTH_POWER);
-            // 判定ライン通過後は p=1 での傾きで滑らかに延長
-            return 1 + DEPTH_POWER * (p - 1);
-        }
+        // ==================================================
+        // 自然な指数カーブ型ノーツ移動
+        // 奥ではゆっくり、手前に来るほど滑らかに加速
+        // ==================================================
+
+function progressToDepth(p) {
+
+    // 出現前
+    if (p <= 0) return 0;
+
+    const k = DEPTH_ACCEL;
+
+    // 指数カーブの正規化
+    const denominator = Math.expm1(k);
+
+    // 判定ラインまでの移動
+    if (p <= 1) {
+
+        return Math.expm1(k * p) / denominator;
+
+    }
+
+    // 判定ライン通過後も速度を維持して滑らかに延長
+    const endSlope =
+        (k * Math.exp(k)) / denominator;
+
+    return 1 + endSlope * (p - 1);
+}
 
         function timeToDepth(noteTime, currentTime) {
             const visibleTime = BASE_JUDGE_DISTANCE / Math.max(100, NOTE_SPEED);
@@ -1305,6 +1357,179 @@
 
         const activeLanes = [false, false, false, false, false, false];
         const activeTouches = {};
+        const judgeFrameFlashes = [];
+        const judgeParticles = [];
+        const MAX_JUDGE_PARTICLES = 120;
+        let lastFramePerf = performance.now();
+
+        const JUDGE_EFFECT_COLORS = {
+            perfect: { rgb: '255, 235, 59', core: '#fffde7', line: '#ffeb3b', flashAlpha: 0.82, duration: 0.32, countBase: 8, countPerLane: 4, life: 0.38 },
+            crit:    { rgb: '255, 241, 118', core: '#ffffff', line: '#fff59d', flashAlpha: 0.90, duration: 0.34, countBase: 10, countPerLane: 4, life: 0.42 },
+            great:   { rgb: '76, 175, 80',  core: '#e8f5e9', line: '#69f0ae', flashAlpha: 0.72, duration: 0.29, countBase: 6, countPerLane: 3, life: 0.34 },
+            good:    { rgb: '33, 150, 243', core: '#e3f2fd', line: '#40c4ff', flashAlpha: 0.58, duration: 0.25, countBase: 4, countPerLane: 2, life: 0.28 },
+            bad:     { rgb: '179, 136, 255', core: '#f3e5f5', line: '#b388ff', flashAlpha: 0.42, duration: 0.21, countBase: 2, countPerLane: 1, life: 0.23 }
+        };
+
+        function clearJudgeEffects() {
+            judgeFrameFlashes.length = 0;
+            judgeParticles.length = 0;
+        }
+
+        function spawnJudgeEffect(note, ratingKey, isCrit = false, isHoldTick = false) {
+            if (!note || ratingKey === 'miss') return;
+            const styleKey = (isCrit && ratingKey !== 'bad') ? 'crit' : ratingKey;
+            const style = JUDGE_EFFECT_COLORS[styleKey];
+            if (!style) return;
+
+            const [rawMin, rawMax] = getNoteLaneRange(note);
+            const minLane = Math.max(0, Math.min(LANE_COUNT, rawMin));
+            const maxLaneEnd = Math.max(minLane, Math.min(LANE_COUNT, rawMax + 1));
+            const span = Math.max(0.5, maxLaneEnd - minLane);
+
+            const intensity = isHoldTick ? 0.55 : 1.0;
+            const duration = isHoldTick ? Math.min(0.18, style.duration * 0.72) : style.duration;
+
+            judgeFrameFlashes.push({
+                minPos: minLane,
+                maxPos: maxLaneEnd,
+                rgb: style.rgb,
+                line: style.line,
+                core: style.core,
+                alpha: style.flashAlpha * intensity,
+                age: 0,
+                duration
+            });
+
+            const baseCount = isHoldTick
+                ? Math.max(2, Math.round((style.countBase + (span - 1) * style.countPerLane) * 0.35))
+                : Math.min(18, Math.round(style.countBase + (span - 1) * style.countPerLane));
+
+            for (let i = 0; i < baseCount; i++) {
+                if (judgeParticles.length >= MAX_JUDGE_PARTICLES) {
+                    judgeParticles.shift();
+                }
+                const lanePos = minLane + Math.random() * (maxLaneEnd - minLane);
+                const origin = projectPoint(lanePos, 1);
+                const spreadNorm = ((lanePos - (minLane + maxLaneEnd) / 2) / Math.max(0.5, span));
+                const speed = (isHoldTick ? 55 : 75) + Math.random() * (isHoldTick ? 65 : 115);
+                const vx = spreadNorm * 55 + (Math.random() - 0.5) * 48;
+                const vy = -(speed * (0.72 + Math.random() * 0.45));
+                const life = style.life * (0.72 + Math.random() * 0.45) * (isHoldTick ? 0.72 : 1.0);
+
+                judgeParticles.push({
+                    x: origin.x,
+                    y: origin.y + (Math.random() - 0.5) * 6,
+                    vx,
+                    vy,
+                    size: (isHoldTick ? 1.4 : 1.8) + Math.random() * (isHoldTick ? 1.2 : 2.1),
+                    rgb: style.rgb,
+                    core: style.core,
+                    alpha: (isHoldTick ? 0.58 : 0.85),
+                    age: 0,
+                    life
+                });
+            }
+        }
+
+        function updateAndDrawJudgeEffects(dt, jfBack, jfFront) {
+            // 1. 判定枠そのものの発光（該当レーン範囲のみ）
+            for (let i = judgeFrameFlashes.length - 1; i >= 0; i--) {
+                const f = judgeFrameFlashes[i];
+                if (!isPaused) f.age += dt;
+                if (f.age >= f.duration) {
+                    judgeFrameFlashes.splice(i, 1);
+                    continue;
+                }
+                const t = f.age / f.duration;
+                const ease = (1 - t) * (1 - t);
+                const curAlpha = f.alpha * ease;
+
+                const pBL = projectPoint(f.minPos, jfBack);
+                const pBR = projectPoint(f.maxPos, jfBack);
+                const pFR = projectPoint(f.maxPos, jfFront);
+                const pFL = projectPoint(f.minPos, jfFront);
+                const pML = projectPoint(f.minPos, 1);
+                const pMR = projectPoint(f.maxPos, 1);
+
+                ctx.save();
+                ctx.globalCompositeOperation = 'lighter';
+
+                // 判定枠エリア全体のソフト発光
+                ctx.fillStyle = `rgba(${f.rgb}, ${(Math.min(0.95, curAlpha * 0.92)).toFixed(3)})`;
+                ctx.beginPath();
+                ctx.moveTo(pBL.x, pBL.y);
+                ctx.lineTo(pBR.x, pBR.y);
+                ctx.lineTo(pFR.x, pFR.y);
+                ctx.lineTo(pFL.x, pFL.y);
+                ctx.closePath();
+                ctx.fill();
+
+                // 判定枠の上下ラインのハイライト
+                ctx.strokeStyle = `rgba(${f.rgb}, ${(Math.min(1, curAlpha * 1.35)).toFixed(3)})`;
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                ctx.moveTo(pBL.x, pBL.y);
+                ctx.lineTo(pBR.x, pBR.y);
+                ctx.moveTo(pFL.x, pFL.y);
+                ctx.lineTo(pFR.x, pFR.y);
+                ctx.stroke();
+
+                // 中央判定ラインの該当区間をグロー付きで光らせる
+                ctx.shadowColor = f.line;
+                ctx.shadowBlur = 22 * ease;
+                ctx.strokeStyle = `rgba(${f.rgb}, ${(Math.min(1, curAlpha * 1.6)).toFixed(3)})`;
+                ctx.lineWidth = 6;
+                ctx.beginPath();
+                ctx.moveTo(pML.x, pML.y);
+                ctx.lineTo(pMR.x, pMR.y);
+                ctx.stroke();
+
+                ctx.shadowBlur = 0;
+                ctx.strokeStyle = `rgba(255, 255, 255, ${(Math.min(1, curAlpha * 1.25)).toFixed(3)})`;
+                ctx.lineWidth = 2.6;
+                ctx.beginPath();
+                ctx.moveTo(pML.x, pML.y);
+                ctx.lineTo(pMR.x, pMR.y);
+                ctx.stroke();
+
+                ctx.restore();
+            }
+
+            // 2. 控えめで視認性を邪魔しないパーティクル
+            if (judgeParticles.length > 0) {
+                ctx.save();
+                ctx.globalCompositeOperation = 'lighter';
+                for (let i = judgeParticles.length - 1; i >= 0; i--) {
+                    const p = judgeParticles[i];
+                    if (!isPaused) {
+                        p.age += dt;
+                        p.x += p.vx * dt;
+                        p.y += p.vy * dt;
+                        p.vx *= Math.pow(0.28, dt);
+                        p.vy *= Math.pow(0.35, dt);
+                    }
+                    if (p.age >= p.life) {
+                        judgeParticles.splice(i, 1);
+                        continue;
+                    }
+                    const t = p.age / p.life;
+                    const fade = (1 - t) * (1 - t * 0.4);
+                    const r = p.size * (0.45 + 0.55 * (1 - t));
+                    const a = p.alpha * fade;
+
+                    ctx.fillStyle = `rgba(${p.rgb}, ${(a * 0.55).toFixed(3)})`;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, r * 1.85, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = `rgba(255, 255, 255, ${(a * 0.9).toFixed(3)})`;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, r * 0.65, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+        }
         const keyMap = { 
             'KeyS': 0, 'KeyD': 1, 'KeyF': 2, 
             'KeyJ': 3, 'KeyK': 4, 'KeyL': 5 
@@ -1320,6 +1545,7 @@
             gameStartPerf = 0;
             playNotes = [];
             clearActiveInputs();
+            clearJudgeEffects();
 
             const pauseModal = document.getElementById('pause-modal');
             if (pauseModal) pauseModal.style.display = 'none';
@@ -1544,6 +1770,10 @@
         }
 
         function loop() {
+            const nowPerf = performance.now();
+            const dt = Math.min(0.05, Math.max(0, (nowPerf - lastFramePerf) / 1000));
+            lastFramePerf = nowPerf;
+
             ctx.clearRect(0, 0, viewW, viewH);
             const currentTime = getCurrentGameTime();
             const maxDepth = getMaxDepth();
@@ -1578,8 +1808,8 @@
                     const pBL = projectPoint(i, maxDepth);
 
                     const glowGrad = ctx.createLinearGradient(0, JUDGE_Y, 0, TOP_Y);
-                    glowGrad.addColorStop(0, 'rgba(0, 242, 254, 0.34)');
-                    glowGrad.addColorStop(0.45, 'rgba(0, 242, 254, 0.14)');
+                    glowGrad.addColorStop(0, 'rgba(0, 242, 254, 0.16)');
+                    glowGrad.addColorStop(0.45, 'rgba(0, 242, 254, 0.06)');
                     glowGrad.addColorStop(1, 'rgba(0, 242, 254, 0.0)');
 
                     ctx.fillStyle = glowGrad;
@@ -1606,18 +1836,25 @@
                 ctx.stroke();
             });
 
-            // 4. レーン境界線（外枠はネオンカラーで強調）
+            // 4. レーン境界線（外枠はネオンカラーで強調＋奥の水平ライン）
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(topL.x, topL.y);
+            ctx.lineTo(topR.x, topR.y);
+            ctx.stroke();
+
             for (let i = 0; i <= LANE_COUNT; i++) {
                 const pTop = projectPoint(i, 0);
                 const pBot = projectPoint(i, maxDepth);
                 if (i === 0 || i === LANE_COUNT) {
-                    ctx.strokeStyle = i === 0 ? 'rgba(0, 242, 254, 0.65)' : 'rgba(255, 42, 109, 0.65)';
+                    ctx.strokeStyle = i === 0 ? 'rgba(0, 242, 254, 0.7)' : 'rgba(255, 42, 109, 0.7)';
                     ctx.lineWidth = 3;
                 } else {
                     const leftActive = isPlaying && !isPaused && (activeLanes[i - 1] || Object.values(activeTouches).includes(i - 1));
                     const rightActive = isPlaying && !isPaused && (activeLanes[i] || Object.values(activeTouches).includes(i));
-                    ctx.strokeStyle = (leftActive || rightActive) ? 'rgba(0, 242, 254, 0.8)' : 'rgba(130, 140, 185, 0.35)';
-                    ctx.lineWidth = (leftActive || rightActive) ? 2.5 : 1.5;
+                    ctx.strokeStyle = (leftActive || rightActive) ? 'rgba(0, 242, 254, 0.32)' : 'rgba(130, 140, 185, 0.35)';
+                    ctx.lineWidth = (leftActive || rightActive) ? 1.8 : 1.5;
                 }
                 ctx.beginPath();
                 ctx.moveTo(pTop.x, pTop.y);
@@ -1625,27 +1862,73 @@
                 ctx.stroke();
             }
 
-            // 5. 判定ライン（depth = 1 の位置にグロー付きで描画）
+            // 5. 判定枠（プロセカ風の帯フレーム＋depth = 1 のグロー付き判定ライン）
+            const laneH = Math.max(1, JUDGE_Y - TOP_Y);
+            const judgeFrameHalfD = Math.max(10, Math.round(laneH * 0.032)) / laneH;
+            const jfBack = Math.max(0, 1 - judgeFrameHalfD);
+            const jfFront = Math.min(maxDepth, 1 + judgeFrameHalfD);
+            const jfBL = projectPoint(0, jfBack);
+            const jfBR = projectPoint(LANE_COUNT, jfBack);
+            const jfFR = projectPoint(LANE_COUNT, jfFront);
+            const jfFL = projectPoint(0, jfFront);
+
+            ctx.save();
+            ctx.fillStyle = 'rgba(0, 242, 254, 0.08)';
+            ctx.beginPath();
+            ctx.moveTo(jfBL.x, jfBL.y);
+            ctx.lineTo(jfBR.x, jfBR.y);
+            ctx.lineTo(jfFR.x, jfFR.y);
+            ctx.lineTo(jfFL.x, jfFL.y);
+            ctx.closePath();
+            ctx.fill();
+
+            // 判定枠内の区切り線（判定枠のみ各レーンを2分割し、合計2×6=12レーン表示）
+            const judgeSubdivisions = LANE_COUNT * 2;
+            for (let i = 1; i < judgeSubdivisions; i++) {
+                const isMainDivider = (i % 2 === 0);
+                const dT = projectPoint(i / 2, jfBack);
+                const dB = projectPoint(i / 2, jfFront);
+                ctx.strokeStyle = isMainDivider ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.20)';
+                ctx.lineWidth = isMainDivider ? 1.4 : 1;
+                ctx.beginPath();
+                ctx.moveTo(dT.x, dT.y);
+                ctx.lineTo(dB.x, dB.y);
+                ctx.stroke();
+            }
+
+            // 判定枠の上下ライン
+            ctx.strokeStyle = 'rgba(0, 242, 254, 0.55)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(jfBL.x, jfBL.y);
+            ctx.lineTo(jfBR.x, jfBR.y);
+            ctx.moveTo(jfFL.x, jfFL.y);
+            ctx.lineTo(jfFR.x, jfFR.y);
+            ctx.stroke();
+
+            // 中央の判定ライン（グロー付き）
             const jL = projectPoint(0, 1);
             const jR = projectPoint(LANE_COUNT, 1);
-            ctx.save();
             ctx.shadowColor = '#00f2fe';
             ctx.shadowBlur = 14;
             ctx.strokeStyle = '#00f2fe';
-            ctx.lineWidth = 4;
+            ctx.lineWidth = 3.5;
             ctx.beginPath();
             ctx.moveTo(jL.x, jL.y);
             ctx.lineTo(jR.x, jR.y);
             ctx.stroke();
 
             ctx.shadowBlur = 0;
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
             ctx.lineWidth = 1.5;
             ctx.beginPath();
             ctx.moveTo(jL.x, jL.y);
             ctx.lineTo(jR.x, jR.y);
             ctx.stroke();
             ctx.restore();
+
+            // 判定枠ヒット時の発光＆控えめなパーティクル（ノーツの下に描いて視認性を確保）
+            updateAndDrawJudgeEffects(dt, jfBack, jfFront);
 
             if (isPlaying) {
                 playNotes.forEach(note => {
@@ -1703,6 +1986,7 @@
                                         stats.perfect++;
                                         combo++;
                                         if (combo > maxCombo) maxCombo = combo;
+                                        spawnJudgeEffect(note, 'perfect', false, true);
                                         showJudgment('PERFECT!', '#ffeb3b');
                                         updateHUD();
                                     } else {
@@ -1732,7 +2016,7 @@
                             // 通常ノーツ・フリック・クリティカル（完全に通り過ぎたらMISS）
                             if (currentTime > note.time + BAD_WINDOW && note.status === 'waiting') {
                                 note.status = 'missed'; combo = 0; stats.miss++;
-                                life = Math.max(0, life - 40);
+                                life = Math.max(0, life - 80);
                                 showJudgment('MISS', '#777'); updateHUD(); return;
                             }
                         }
@@ -1764,7 +2048,7 @@
             requestAnimationFrame(loop);
         }
 
-        function applyTimingJudgment(diff, isCrit = false, extraPoints = 0) {
+        function applyTimingJudgment(diff, isCrit = false, extraPoints = 0, note = null) {
             let [pts, jText, jCol, ratingKey] = getRating(diff);
             if (isCrit && ratingKey !== 'bad') pts *= 1.5;
             if (ratingKey !== 'bad') pts += extraPoints;
@@ -1785,6 +2069,10 @@
                 stats.bad++;
                 combo = 0;
                 life = Math.max(0, life - BAD_DAMAGE);
+            }
+
+            if (note) {
+                spawnJudgeEffect(note, ratingKey, isCrit);
             }
 
             const displayLabel = (isCrit && ratingKey !== 'bad') ? 'CRITICAL!' : jText;
@@ -1877,7 +2165,7 @@
                 
                 if (targetNote.type === 'tap' || targetNote.type === 'flick' || targetNote.type === 'crit') {
                     targetNote.status = 'completed';
-                    applyTimingJudgment(diff, isCrit);
+                    applyTimingJudgment(diff, isCrit, 0, targetNote);
                 } else {
                     // ★ ホールドノーツの開始 / 離し猶予中の復帰 / 押し直し処理
                     const holdEndTime = targetNote.time + targetNote.duration;
@@ -1907,7 +2195,7 @@
                     // 始点判定は最初の1回だけ付与（押し直しで二重加算しない）
                     if (!targetNote.holdStartJudged && Math.abs(targetNote.time - currentTime) <= BAD_WINDOW) {
                         targetNote.holdStartJudged = true;
-                        applyTimingJudgment(diff, false);
+                        applyTimingJudgment(diff, false, 0, targetNote);
                     } else {
                         showJudgment('HOLD...', '#00f2fe');
                     }
@@ -1937,7 +2225,7 @@
                     holdingNote.status = 'completed';
                     holdingNote.holdEndJudged = true;
                     holdingNote.releaseTime = null;
-                    applyTimingJudgment(diff, false, 300);
+                    applyTimingJudgment(diff, false, 300, holdingNote);
                     updated = true;
                 } else if (currentTime < endTime - BAD_WINDOW) {
                     // 途中で指を離した時点を記録（0.1秒以内に戻れば復帰可能）
@@ -1991,7 +2279,7 @@
                             const flickNote = findFlickNote(checkLane, currentTime) || (lane >= 0 && lane !== checkLane ? findFlickNote(lane, currentTime) : null);
                             if (flickNote && matchesFlickDirection(dx, dy, flickNote.flickDir)) {
                                 flickNote.status = 'completed';
-                                applyTimingJudgment(Math.abs(flickNote.time - currentTime), false);
+                                applyTimingJudgment(Math.abs(flickNote.time - currentTime), false, 0, flickNote);
                                 state.flicked = true;
                                 updateHUD();
                             }
@@ -2005,7 +2293,10 @@
                     if (isMove && prevLane !== undefined && prevLane !== lane) {
                         releaseLane(prevLane, true);
                     }
-                    pressLane(lane, true);
+                    // 別レーンへスライドで跨いだ場合は押下判定にせず、touchstart時のみ叩いた判定にする
+                    if (!isMove) {
+                        pressLane(lane, true);
+                    }
                 } else if (isMove && prevLane !== undefined) {
                     delete activeTouches[t.identifier];
                     releaseLane(prevLane, true);
@@ -2307,6 +2598,7 @@
 
             // ★ 追加：リザルト画面に移る時にすべてのレーンの光りを強制的にオフにする
             clearActiveInputs();
+            clearJudgeEffects();
 
             const status = getClearStatus();
             const resultTitle = document.getElementById('resultTitle');
