@@ -1,0 +1,26 @@
+[
+    {
+        "time": 2.73,
+        "lane": 4,
+        "endLane": 4,
+        "type": "hold",
+        "duration": 2.1,
+        "flickDir": "up"
+    },
+    {
+        "time": 6.54,
+        "lane": 2,
+        "endLane": 2,
+        "type": "hold",
+        "duration": 1.2,
+        "flickDir": "up"
+    },
+    {
+        "time": 9.37,
+        "lane": 4,
+        "endLane": 4,
+        "type": "hold",
+        "duration": 0.2,
+        "flickDir": "up"
+    }
+]

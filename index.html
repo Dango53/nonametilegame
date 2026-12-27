@@ -885,12 +885,13 @@
         <!-- 5. リザルト画面 -->
         <div id="screen-result" class="screen">
             <div class="result-card">
-                <div class="result-title">🌟 CLEAR RESULT 🌟</div>
+                <div class="result-title" id="resultTitle">🌟 CLEAR RESULT 🌟</div>
                 <div class="result-score" id="resScore">0</div>
                 <div class="result-stats">
                     <div class="stat-row"><span>PERFECT</span> <span id="resPerfect" style="color:#ffeb3b;">0</span></div>
                     <div class="stat-row"><span>GREAT</span> <span id="resGreat" style="color:#4caf50;">0</span></div>
                     <div class="stat-row"><span>GOOD</span> <span id="resGood" style="color:#2196f3;">0</span></div>
+                    <div class="stat-row"><span>BAD</span> <span id="resBad" style="color:#b388ff;">0</span></div>
                     <div class="stat-row"><span>MISS</span> <span id="resMiss" style="color:#777;">0</span></div>
                     <div class="stat-row"><span>MAX COMBO</span> <span id="resMaxCombo">0</span></div>
                 </div>
@@ -1026,6 +1027,27 @@
                     expert: "stage2/chart_expert.json",
                     extreme: "stage2/chart_extreme.json"
                 }
+            },
+            {
+                title: "ステージ 3",
+                artist: "カスタム楽曲 3",
+                music: "stage3/music.mp3",
+                image: "stage3/cover.png",
+                // ★ ステージ3用の独自レベル設定！
+                levels: {
+                    easy: 7,
+                    normal: 14,
+                    hard: 21,
+                    expert: 29,
+                    extreme: 37 // ← ステージ3のEXTREMEだけ37にする例
+                },
+                difficulties: {
+                    easy: "stage3/chart_easy.json",
+                    normal: "stage3/chart_normal.json",
+                    hard: "stage3/chart_hard.json",
+                    expert: "stage3/chart_expert.json",
+                    extreme: "stage3/chart_extreme.json"
+                }
             }
         ];
 
@@ -1036,7 +1058,18 @@
             if (screenId === 'screen-play') {
                 startGame();
             } else {
+                gameSessionId++;
+                clearCountdown();
                 isPlaying = false;
+                isPaused = false;
+                pausedElapsed = 0;
+                gameStartPerf = 0;
+                playNotes = [];
+                clearActiveInputs();
+                const pauseModal = document.getElementById('pause-modal');
+                if (pauseModal) pauseModal.style.display = 'none';
+                const effectBox = document.getElementById('clear-effect-box');
+                if (effectBox) effectBox.classList.remove('show');
                 if (audio) audio.pause();
                 resetLifeOverlay();
             }
@@ -1101,9 +1134,15 @@
         const LANE_COUNT = 6;
         const BASE_JUDGE_DISTANCE = 580; // NOTE_SPEED(px/s) を到達時間へ換算する基準距離
         const DEPTH_POWER = 1.95;        // > 1 で奥から手前へ緩やかに加速する非線形カーブ
-        const JUDGE_WINDOW = 0.18;       // 判定受付幅(秒)
-        const HOLD_CHECK_INTERVAL = 0.05; // ロングノーツ押下チェック間隔(秒)
-        const HOLD_TICK_INTERVAL = 0.3;   // ロングノーツのスコア/コンボ加算間隔(秒・始点基準)
+        const JUDGE_WINDOW = 0.18;       // GOOD〜PERFECTの受付幅(秒)
+        const BAD_WINDOW = 0.25;         // BAD判定の受付幅(秒・早すぎ/遅すぎ)
+        const BAD_DAMAGE = 20;           // BAD判定のライフ減少量
+        const FLICK_MIN_DISTANCE = 26;   // スマホのフリック判定に必要な最小スワイプ距離(px)
+        const HOLD_RELEASE_GRACE = 0.1;  // 指を離してから復帰できる猶予時間(秒)
+        const HOLD_SUPPRESS_WINDOW = 0.2; // 離した時点から0.3秒判定のMISSを無効化する範囲(秒)
+        const HOLD_TICK_INTERVAL = 0.3;  // ロングノーツのスコア/コンボ/MISS判定間隔(秒・始点基準)
+        const HOLD_DAMAGE = 40;          // ロングノーツ各判定のライフ減少量
+        const HOLD_EPS = 1e-4;           // 浮動小数誤差吸収用
         let NOTE_SPEED = 400;
 
         // 動的レスポンシブ＆擬似3Dパースペクティブ指標
@@ -1225,13 +1264,44 @@
         let playNotes = [];
         let isPlaying = false;
         let isPaused = false; // ★ 一時停止中フラグ
+        let gameStartPerf = 0; // ★ 音声の長さに縛られない高精度タイマー基準
+        let pausedElapsed = 0; // ★ 一時停止時の経過秒数
         let stageEndTime = 0;
+        let gameSessionId = 0; // ★ リトライ・画面遷移時の非同期レース防止用ID
+        let countdownTimer = null; // ★ 再開カウントダウン用タイマー
+
+        function clearCountdown() {
+            if (countdownTimer !== null) {
+                clearInterval(countdownTimer);
+                countdownTimer = null;
+            }
+            const cdDisplay = document.getElementById('countdown-display');
+            if (cdDisplay) cdDisplay.style.display = 'none';
+        }
+
+        const touchStates = {}; // ★ スマホのフリック検出用（指ごとの開始座標・フリック済みフラグ）
+
+        function clearActiveInputs() {
+            activeLanes.fill(false);
+            for (const key in activeTouches) {
+                delete activeTouches[key];
+            }
+            for (const key in touchStates) {
+                delete touchStates[key];
+            }
+        }
+
+        function getCurrentGameTime() {
+            if (!isPlaying) return 0;
+            if (isPaused) return pausedElapsed;
+            return Math.max(0, (performance.now() - gameStartPerf) / 1000);
+        }
 
         let score = 0;
         let combo = 0;
         let maxCombo = 0;
         let life = 1000;
-        let stats = { perfect: 0, great: 0, good: 0, miss: 0 };
+        let stats = { perfect: 0, great: 0, good: 0, bad: 0, miss: 0 };
 
         const activeLanes = [false, false, false, false, false, false];
         const activeTouches = {};
@@ -1242,15 +1312,31 @@
         const laneColors = ['#ff2a6d', '#05d9e8', '#ff2a6d', '#ff2a6d', '#05d9e8', '#ff2a6d'];
 
         async function startGame() {
+            const sessionId = ++gameSessionId;
+            clearCountdown();
+            isPlaying = false;
+            isPaused = false;
+            pausedElapsed = 0;
+            gameStartPerf = 0;
+            playNotes = [];
+            clearActiveInputs();
+
+            const pauseModal = document.getElementById('pause-modal');
+            if (pauseModal) pauseModal.style.display = 'none';
+
+            if (audio) {
+                audio.pause();
+                try { audio.currentTime = 0; } catch(e) {}
+            }
+
             resizePlayCanvas();
             NOTE_SPEED = parseFloat(document.getElementById('settingSpeed').value) || 400;
             score = 0;
             combo = 0;
             maxCombo = 0;
             life = 1000; // ★ ライフリセット
-            stats = { perfect: 0, great: 0, good: 0, miss: 0 };
+            stats = { perfect: 0, great: 0, good: 0, bad: 0, miss: 0 };
             hasShownClearEffect = false;
-            isPaused = false; // ★ 初期化
 
             // ★ ライフピンチ演出のエフェクトを確実にリセット
             resetLifeOverlay();
@@ -1273,11 +1359,22 @@
                 // ★ 選択された難易度のJSONファイルを動的に読み込む
                 const chartPath = selectedStage.difficulties[selectedDifficulty];
                 const res = await fetch(chartPath);
+                if (sessionId !== gameSessionId) return;
                 const data = await res.json();
-                playNotes = data.map(n => ({ ...n, status: 'waiting' }));
+                if (sessionId !== gameSessionId) return;
 
-                if (playNotes.length > 0) {
-                    lastNoteTime = Math.max(...playNotes.map(n => n.type === 'hold' ? n.time + n.duration : n.time));
+                const nextNotes = data.map(n => ({
+                    ...n,
+                    status: 'waiting',
+                    holdStartJudged: false,
+                    holdEndJudged: false,
+                    nextTickTime: n.type === 'hold' ? n.time + HOLD_TICK_INTERVAL : undefined,
+                    releaseTime: null,
+                    suppressedUntil: null
+                }));
+
+                if (nextNotes.length > 0) {
+                    lastNoteTime = Math.max(...nextNotes.map(n => n.type === 'hold' ? n.time + n.duration : n.time));
                     stageEndTime = lastNoteTime + 3.0; // 終了まで3秒の猶予
                 } else {
                     lastNoteTime = 2.0;
@@ -1286,9 +1383,22 @@
 
                 audio.src = selectedStage.music;
                 audio.load();
-                await audio.play();
+                await audio.play().catch(e => console.warn("音声再生エラー（タイマー基準で続行）:", e));
+                if (sessionId !== gameSessionId) {
+                    audio.pause();
+                    return;
+                }
+
+                playNotes = nextNotes;
+                clearActiveInputs();
+                pausedElapsed = 0;
+                const startOffset = (Number.isFinite(audio.currentTime) && audio.currentTime >= 0 && audio.currentTime < 0.5)
+                    ? audio.currentTime
+                    : 0;
+                gameStartPerf = performance.now() - (startOffset * 1000);
                 isPlaying = true;
             } catch (err) {
+                if (sessionId !== gameSessionId) return;
                 console.error("ステージ読み込みエラー:", err);
                 alert("ステージの読み込みに失敗しました。ファイルパスを確認してください。");
                 showScreen('screen-select');
@@ -1311,6 +1421,20 @@
                 if (isLaneHeld(i)) return true;
             }
             return false;
+        }
+
+        function applyHoldMiss() {
+            combo = 0;
+            stats.miss++;
+            life = Math.max(0, life - HOLD_DAMAGE);
+            showJudgment('MISS', '#777');
+            updateHUD();
+        }
+
+        function skipHoldTicksUpTo(note, endTime, limitTime) {
+            while (note.nextTickTime < endTime - HOLD_EPS && note.nextTickTime <= limitTime + HOLD_EPS) {
+                note.nextTickTime += HOLD_TICK_INTERVAL;
+            }
         }
 
         function drawNoteObject(note, currentTime) {
@@ -1421,7 +1545,7 @@
 
         function loop() {
             ctx.clearRect(0, 0, viewW, viewH);
-            const currentTime = isPlaying ? audio.currentTime : 0;
+            const currentTime = getCurrentGameTime();
             const maxDepth = getMaxDepth();
 
             // 1. 台形レーン全体の背景グラデーション
@@ -1529,67 +1653,87 @@
                         return;
                     }
 
-                    // ★ 1. ミス判定やステータス更新は「一時停止中ではない（isPaused === false）」かつ音声時間(audio.currentTime)基準で進める
+                    // ★ 1. ミス判定やステータス更新は「一時停止中ではない（isPaused === false）」かつゲームタイマー基準で進める
                     if (!isPaused) {
-                        const endTime = note.type === 'hold' ? note.time + note.duration : note.time;
+                        if (note.type === 'hold') {
+                            const endTime = note.time + note.duration;
+                            if (note.nextTickTime === undefined) {
+                                note.nextTickTime = note.time + HOLD_TICK_INTERVAL;
+                            }
 
-                        if (note.status === 'holding') {
-                            // 0.05秒ごとに押下中か厳密チェック（一瞬でも離れたタイミングを検出したら容赦なくMISS）
-                            if (note.nextCheckTime !== undefined) {
-                                while (note.status === 'holding' && currentTime >= note.nextCheckTime && note.nextCheckTime < endTime - JUDGE_WINDOW) {
-                                    if (!isHoldRangeHeld(note)) {
-                                        note.status = 'missed';
-                                        combo = 0;
-                                        stats.miss++;
-                                        life = Math.max(0, life - 40);
-                                        showJudgment('MISS', '#777');
+                            // (1) 始点の未押下MISS（始点 + BAD判定猶予を超えた時点）
+                            if (!note.holdStartJudged && note.status === 'waiting' && currentTime > note.time + BAD_WINDOW) {
+                                note.holdStartJudged = true;
+                                note.status = 'missed';
+                                applyHoldMiss();
+                            }
+
+                            // (2) ホールド中の離し検出 & 指を離してから0.1秒猶予チェック
+                            if (note.status === 'holding') {
+                                if (isHoldRangeHeld(note)) {
+                                    // 0.1秒以内に押下状態へ戻っていたら復帰（猶予中の0.3秒地点は加点・MISSどちらもスキップ）
+                                    if (note.releaseTime !== null && currentTime <= note.releaseTime + HOLD_RELEASE_GRACE + HOLD_EPS) {
+                                        note.releaseTime = null;
+                                        note.suppressedUntil = null;
+                                        skipHoldTicksUpTo(note, endTime, currentTime);
+                                    }
+                                } else if (note.releaseTime === null && currentTime <= endTime - BAD_WINDOW) {
+                                    // releaseLane を経由せず離れた場合の安全網
+                                    note.releaseTime = currentTime;
+                                }
+
+                                // 離してから0.1秒経過しても戻れなければ 0.1秒調べのMISSを確定
+                                if (note.releaseTime !== null && currentTime > note.releaseTime + HOLD_RELEASE_GRACE + HOLD_EPS) {
+                                    const suppressLimit = note.releaseTime + HOLD_SUPPRESS_WINDOW;
+                                    note.releaseTime = null;
+                                    note.suppressedUntil = suppressLimit;
+                                    note.status = 'missed';
+                                    // 離した時点から0.2秒以内にある0.3秒スコア判定のMISSを無効化（二重ダメージ防止）
+                                    skipHoldTicksUpTo(note, endTime, suppressLimit);
+                                    applyHoldMiss();
+                                }
+                            }
+
+                            // (3) 始点基準の0.3秒ごとのスコア加算 / MISS判定
+                            //     離し猶予中(releaseTime !== null)は0.1秒の調べを優先するため後回しにする
+                            if (note.releaseTime === null) {
+                                while (note.nextTickTime < endTime - HOLD_EPS && currentTime >= note.nextTickTime) {
+                                    if (note.status === 'holding' && isHoldRangeHeld(note)) {
+                                        score += 300;
+                                        stats.perfect++;
+                                        combo++;
+                                        if (combo > maxCombo) maxCombo = combo;
+                                        showJudgment('PERFECT!', '#ffeb3b');
                                         updateHUD();
-                                        break;
+                                    } else {
+                                        // 始点猶予中に先に0.3秒が来て二重判定にならないよう待機
+                                        if (!note.holdStartJudged && note.status === 'waiting' && currentTime <= note.time + BAD_WINDOW) {
+                                            break;
+                                        }
+                                        // ホールド中にちょうど離されていた場合は0.1秒猶予へ委ねる
+                                        if (note.status === 'holding' && !isHoldRangeHeld(note)) {
+                                            note.releaseTime = currentTime;
+                                            break;
+                                        }
+                                        applyHoldMiss();
                                     }
-                                    note.nextCheckTime += HOLD_CHECK_INTERVAL;
-                                }
-                            }
-
-                            // 始点基準の0.3秒ごとのスコア・コンボ加算（始点同時ではなく始点+0.3秒から開始）
-                            if (note.status === 'holding' && note.nextTickTime !== undefined) {
-                                while (note.nextTickTime < endTime - 1e-4 && currentTime >= note.nextTickTime) {
-                                    if (!isHoldRangeHeld(note)) {
-                                        // 万一チェック境界前の極短時間で離していた場合は加点せず次チェックへ委ねる
-                                        break;
-                                    }
-                                    score += 300;
-                                    combo++;
-                                    if (combo > maxCombo) maxCombo = combo;
-                                    showJudgment('HOLD +', '#00f2fe');
                                     note.nextTickTime += HOLD_TICK_INTERVAL;
-                                    updateHUD();
                                 }
                             }
 
-                            if (note.status === 'holding' && currentTime > endTime + JUDGE_WINDOW) {
+                            // (4) 終点のMISS判定（未完了のまま終点 + BAD判定猶予を超えた時点）
+                            if (!note.holdEndJudged && currentTime > endTime + BAD_WINDOW) {
+                                note.holdEndJudged = true;
+                                note.releaseTime = null;
+                                note.status = 'missed';
+                                applyHoldMiss();
+                            }
+                        } else {
+                            // 通常ノーツ・フリック・クリティカル（完全に通り過ぎたらMISS）
+                            if (currentTime > note.time + BAD_WINDOW && note.status === 'waiting') {
                                 note.status = 'missed'; combo = 0; stats.miss++;
                                 life = Math.max(0, life - 40);
                                 showJudgment('MISS', '#777'); updateHUD(); return;
-                            }
-                        } else {
-                            if (note.type === 'hold') {
-                                if (currentTime > note.time + JUDGE_WINDOW && note.status === 'waiting') {
-                                    note.status = 'missed';
-                                    note.holdStartJudged = true;
-                                    combo = 0; stats.miss++;
-                                    life = Math.max(0, life - 40);
-                                    showJudgment('MISS', '#777'); updateHUD();
-                                }
-                                if (currentTime > endTime + JUDGE_WINDOW && note.status !== 'completed') {
-                                    note.status = 'missed';
-                                }
-                            } else {
-                                // 通常ノーツ・フリック・クリティカルも audio.currentTime 基準で統一（見た目加速とズレない）
-                                if (currentTime > note.time + JUDGE_WINDOW && note.status === 'waiting') {
-                                    note.status = 'missed'; combo = 0; stats.miss++;
-                                    life = Math.max(0, life - 40);
-                                    showJudgment('MISS', '#777'); updateHUD(); return;
-                                }
                             }
                         }
                     }
@@ -1607,6 +1751,7 @@
                     if (currentTime >= lastNoteTime + 1.0 && !hasShownClearEffect) {
                         hasShownClearEffect = true;
                         judgmentDisplay.style.opacity = '0';
+                        judgmentDisplay.innerText = '';
                         checkAndShowClearEffect();
                     }
 
@@ -1619,86 +1764,150 @@
             requestAnimationFrame(loop);
         }
 
+        function applyTimingJudgment(diff, isCrit = false, extraPoints = 0) {
+            let [pts, jText, jCol, ratingKey] = getRating(diff);
+            if (isCrit && ratingKey !== 'bad') pts *= 1.5;
+            if (ratingKey !== 'bad') pts += extraPoints;
+            score += Math.round(pts);
+
+            if (ratingKey === 'perfect') {
+                stats.perfect++;
+                combo++;
+                if (combo > maxCombo) maxCombo = combo;
+            } else if (ratingKey === 'great') {
+                stats.great++;
+                combo++;
+                if (combo > maxCombo) maxCombo = combo;
+            } else if (ratingKey === 'good') {
+                stats.good++;
+                combo = 0;
+            } else {
+                stats.bad++;
+                combo = 0;
+                life = Math.max(0, life - BAD_DAMAGE);
+            }
+
+            const displayLabel = (isCrit && ratingKey !== 'bad') ? 'CRITICAL!' : jText;
+            const displayColor = (isCrit && ratingKey !== 'bad') ? '#ffeb3b' : jCol;
+            showJudgment(displayLabel, displayColor);
+        }
+
+        function matchesFlickDirection(dx, dy, flickDir) {
+            const dist = Math.hypot(dx, dy);
+            if (dist < FLICK_MIN_DISTANCE) return false;
+            const dir = flickDir || 'up';
+            if (dir === 'up') {
+                return dy < -FLICK_MIN_DISTANCE * 0.55;
+            }
+            if (dir === 'left') {
+                return dx < -FLICK_MIN_DISTANCE * 0.55;
+            }
+            if (dir === 'right') {
+                return dx > FLICK_MIN_DISTANCE * 0.55;
+            }
+            return true;
+        }
+
+        function findFlickNote(lane, currentTime) {
+            let bestFlick = null;
+            let bestDiff = Infinity;
+            for (const n of playNotes) {
+                if (n.type !== 'flick' || n.status !== 'waiting') continue;
+                const [minLane, maxLane] = getNoteLaneRange(n);
+                if (lane < minLane || lane > maxLane) continue;
+                const diff = Math.abs(n.time - currentTime);
+                if (diff <= BAD_WINDOW && diff < bestDiff) {
+                    bestFlick = n;
+                    bestDiff = diff;
+                }
+            }
+            return bestFlick;
+        }
+
+        function findTargetNote(lane, currentTime, isTouch = false) {
+            // 1. 通常の始点判定（waiting & BAD_WINDOW内、最も近いノーツを優先）
+            //    ※ スマホのタッチではフリックノーツを押下だけで通さない（touchmoveで判定）
+            let bestStart = null;
+            let bestDiff = Infinity;
+            for (const n of playNotes) {
+                if (isTouch && n.type === 'flick') continue;
+                const [minLane, maxLane] = getNoteLaneRange(n);
+                if (lane < minLane || lane > maxLane) continue;
+                if (n.status === 'waiting') {
+                    const diff = Math.abs(n.time - currentTime);
+                    if (diff <= BAD_WINDOW && diff < bestDiff) {
+                        bestStart = n;
+                        bestDiff = diff;
+                    }
+                }
+            }
+            if (bestStart) return bestStart;
+
+            // 2. 離し猶予中のロングノーツへの復帰（0.1秒復帰を優先）
+            const graceHold = playNotes.find(n => {
+                if (n.type !== 'hold') return false;
+                const [minLane, maxLane] = getNoteLaneRange(n);
+                if (lane < minLane || lane > maxLane) return false;
+                const holdEndTime = n.time + n.duration;
+                return n.status === 'holding' && n.releaseTime !== null && !n.holdEndJudged && currentTime <= holdEndTime + BAD_WINDOW;
+            });
+            if (graceHold) return graceHold;
+
+            // 3. ミス済み・始点見逃し後のロングノーツへの途中復帰
+            return playNotes.find(n => {
+                if (n.type !== 'hold') return false;
+                const [minLane, maxLane] = getNoteLaneRange(n);
+                if (lane < minLane || lane > maxLane) return false;
+                const holdEndTime = n.time + n.duration;
+                return (n.status === 'waiting' || n.status === 'missed') && !n.holdEndJudged && currentTime >= n.time && currentTime <= holdEndTime;
+            }) || null;
+        }
+
         function pressLane(lane, isTouch = false) {
             if (!isPlaying || isPaused) return; // ★ 一時停止中・カウントダウン中は入力を無効化
             if (!isTouch) activeLanes[lane] = true;
-            let currentTime = audio.currentTime;
+            let currentTime = getCurrentGameTime();
 
-            // ★ 通常ノーツ（始点タイミング）または 途中復帰可能なホールドノーツを探す
-            let targetNote = playNotes.find(n => {
-                let [minLane, maxLane] = getNoteLaneRange(n);
-                let inLane = (lane >= minLane && lane <= maxLane);
-
-                // タップ / フリック / クリティカルの場合（始点時間付近）
-                if (n.type !== 'hold') {
-                    return n.status === 'waiting' && inLane && Math.abs(n.time - currentTime) <= JUDGE_WINDOW;
-                }
-
-                // ホールドノーツの場合：始点前（通常着地）または 途中復帰（始点～終点の間でまだ終わっていない）
-                let holdEndTime = n.time + n.duration;
-                let isNormalStart = (n.status === 'waiting' && Math.abs(n.time - currentTime) <= JUDGE_WINDOW);
-                let isRehold = ((n.status === 'waiting' || n.status === 'missed') && currentTime >= n.time && currentTime <= holdEndTime);
-
-                return inLane && (isNormalStart || isRehold);
-            });
+            // ★ 優先順位付きで対象ノーツを検索（通常始点 > 離し猶予復帰 > 途中復帰）
+            let targetNote = findTargetNote(lane, currentTime, isTouch);
 
             if (targetNote) {
                 let diff = Math.abs(targetNote.time - currentTime);
-                let [pts, jText, jCol] = getRating(diff);
                 let isCrit = (targetNote.type === 'crit');
-                if (isCrit) pts *= 1.5;
                 
                 if (targetNote.type === 'tap' || targetNote.type === 'flick' || targetNote.type === 'crit') {
                     targetNote.status = 'completed';
-                    score += Math.round(pts);
-                    
-                    if (diff < 0.05) stats.perfect++;
-                    else if (diff < 0.10) stats.great++;
-                    else stats.good++;
-
-                    if (diff < 0.10) {
-                        combo++;
-                        if (combo > maxCombo) maxCombo = combo;
-                    } else {
-                        combo = 0;
-                        jText = 'GOOD';
-                        jCol = '#2196f3';
-                    }
-                    showJudgment(isCrit ? 'CRITICAL!' : jText, isCrit ? '#ffeb3b' : jCol);
+                    applyTimingJudgment(diff, isCrit);
                 } else {
-                    // ★ ホールドノーツの開始 / 押し直し処理
-                    targetNote.status = 'holding';
-
-                    // 0.05秒チェックは開始/押し直しの時点から計測しなおす
-                    targetNote.nextCheckTime = currentTime + HOLD_CHECK_INTERVAL;
-
-                    // 0.3秒スコアティックは計測しなおさず、常に始点(targetNote.time)から計測する
+                    // ★ ホールドノーツの開始 / 離し猶予中の復帰 / 押し直し処理
+                    const holdEndTime = targetNote.time + targetNote.duration;
                     if (targetNote.nextTickTime === undefined) {
                         targetNote.nextTickTime = targetNote.time + HOLD_TICK_INTERVAL;
                     }
-                    // 離れていた間に過ぎた0.3秒スロットは加点せず、次の始点基準スロットへ進める
-                    while (targetNote.nextTickTime <= currentTime) {
-                        targetNote.nextTickTime += HOLD_TICK_INTERVAL;
+
+                    // 離し猶予中にループより先に押下された場合、0.1秒超過ならMISSを確定させておく
+                    if (targetNote.releaseTime !== null) {
+                        if (currentTime > targetNote.releaseTime + HOLD_RELEASE_GRACE + HOLD_EPS) {
+                            const suppressLimit = targetNote.releaseTime + HOLD_SUPPRESS_WINDOW;
+                            skipHoldTicksUpTo(targetNote, holdEndTime, Math.max(suppressLimit, currentTime));
+                            applyHoldMiss();
+                        } else {
+                            // 0.1秒以内に戻れた：コンボ維持、猶予中の0.3秒地点は加点もMISSもしない
+                            skipHoldTicksUpTo(targetNote, holdEndTime, currentTime);
+                        }
+                        targetNote.releaseTime = null;
+                        targetNote.suppressedUntil = null;
+                    } else {
+                        // 離れていた間に過ぎた0.3秒スロットは加点せず、次の始点基準スロットへ進める
+                        skipHoldTicksUpTo(targetNote, holdEndTime, currentTime);
                     }
 
+                    targetNote.status = 'holding';
+
                     // 始点判定は最初の1回だけ付与（押し直しで二重加算しない）
-                    if (!targetNote.holdStartJudged && Math.abs(targetNote.time - currentTime) <= JUDGE_WINDOW) {
+                    if (!targetNote.holdStartJudged && Math.abs(targetNote.time - currentTime) <= BAD_WINDOW) {
                         targetNote.holdStartJudged = true;
-                        score += Math.round(pts);
-
-                        if (diff < 0.05) stats.perfect++;
-                        else if (diff < 0.10) stats.great++;
-                        else stats.good++;
-
-                        if (diff < 0.10) {
-                            combo++;
-                            if (combo > maxCombo) maxCombo = combo;
-                        } else {
-                            combo = 0;
-                            jText = 'GOOD';
-                            jCol = '#2196f3';
-                        }
-                        showJudgment(jText, jCol);
+                        applyTimingJudgment(diff, false);
                     } else {
                         showJudgment('HOLD...', '#00f2fe');
                     }
@@ -1708,13 +1917,14 @@
         }
 
         function releaseLane(lane, isTouch = false) {
-            if (!isPlaying || isPaused) return; // ★ 一時停止中・カウントダウン中は入力を無効化
             if (!isTouch) activeLanes[lane] = false;
-            let currentTime = audio.currentTime;
+            if (!isPlaying || isPaused) return; // ★ 一時停止中・カウントダウン中は判定を無効化（キー解除状態は反映）
+            let currentTime = getCurrentGameTime();
 
             let updated = false;
             playNotes.forEach(holdingNote => {
                 if (holdingNote.status !== 'holding') return;
+                if (holdingNote.releaseTime !== null) return;
                 let [minLane, maxLane] = getNoteLaneRange(holdingNote);
                 if (lane < minLane || lane > maxLane) return;
                 if (isHoldRangeHeld(holdingNote)) return;
@@ -1722,35 +1932,26 @@
                 let endTime = holdingNote.time + holdingNote.duration;
                 let diff = Math.abs(endTime - currentTime);
 
-                // 終点判定幅で離した場合は終点成功（途中離しは0.05秒チェックに委ねる）
-                if (diff <= JUDGE_WINDOW) {
+                // 終点判定幅（BAD_WINDOW含む）で離した場合は終点判定
+                if (diff <= BAD_WINDOW) {
                     holdingNote.status = 'completed';
-                    let [pts, jText, jCol] = getRating(diff);
-                    score += Math.round(pts + 300);
-                    
-                    if (diff < 0.05) stats.perfect++;
-                    else if (diff < 0.10) stats.great++;
-                    else stats.good++;
-
-                    if (diff < 0.10) {
-                        combo++;
-                        if (combo > maxCombo) maxCombo = combo;
-                    } else {
-                        combo = 0;
-                        jText = 'GOOD';
-                        jCol = '#2196f3';
-                    }
-                    showJudgment(jText, jCol);
+                    holdingNote.holdEndJudged = true;
+                    holdingNote.releaseTime = null;
+                    applyTimingJudgment(diff, false, 300);
                     updated = true;
+                } else if (currentTime < endTime - BAD_WINDOW) {
+                    // 途中で指を離した時点を記録（0.1秒以内に戻れば復帰可能）
+                    holdingNote.releaseTime = currentTime;
                 }
             });
             if (updated) updateHUD();
         }
 
         function getRating(diff) {
-            if (diff < 0.05) return [1000, 'PERFECT!', '#ffeb3b'];
-            if (diff < 0.10) return [700, 'GREAT', '#4caf50'];
-            return [300, 'GOOD', '#2196f3'];
+            if (diff < 0.05) return [1000, 'PERFECT!', '#ffeb3b', 'perfect'];
+            if (diff < 0.10) return [700, 'GREAT', '#4caf50', 'great'];
+            if (diff <= JUDGE_WINDOW) return [300, 'GOOD', '#2196f3', 'good'];
+            return [100, 'BAD', '#b388ff', 'bad'];
         }
 
         // タッチ操作
@@ -1764,6 +1965,7 @@
             e.preventDefault();
             const rect = canvas.getBoundingClientRect();
             const isMove = (e.type === 'touchmove');
+            const currentTime = getCurrentGameTime();
 
             for (let i = 0; i < e.changedTouches.length; i++) {
                 const t = e.changedTouches[i];
@@ -1771,6 +1973,31 @@
                 const touchY = ((t.clientY - rect.top) / Math.max(1, rect.height)) * viewH;
                 const lane = getLaneFromCanvasPoint(touchX, touchY);
                 const prevLane = activeTouches[t.identifier];
+
+                if (!isMove) {
+                    touchStates[t.identifier] = {
+                        startX: touchX,
+                        startY: touchY,
+                        startLane: lane,
+                        flicked: false
+                    };
+                } else if (isPlaying && !isPaused) {
+                    const state = touchStates[t.identifier];
+                    if (state && !state.flicked) {
+                        const dx = touchX - state.startX;
+                        const dy = touchY - state.startY;
+                        const checkLane = state.startLane >= 0 ? state.startLane : lane;
+                        if (checkLane >= 0) {
+                            const flickNote = findFlickNote(checkLane, currentTime) || (lane >= 0 && lane !== checkLane ? findFlickNote(lane, currentTime) : null);
+                            if (flickNote && matchesFlickDirection(dx, dy, flickNote.flickDir)) {
+                                flickNote.status = 'completed';
+                                applyTimingJudgment(Math.abs(flickNote.time - currentTime), false);
+                                state.flicked = true;
+                                updateHUD();
+                            }
+                        }
+                    }
+                }
 
                 if (lane >= 0) {
                     if (isMove && prevLane === lane) continue;
@@ -1787,11 +2014,11 @@
         }
 
         function handleTouchEnd(e) {
-            if (!isPlaying) return;
-            e.preventDefault();
+            if (isPlaying) e.preventDefault();
             for (let i = 0; i < e.changedTouches.length; i++) {
                 let t = e.changedTouches[i];
                 let lane = activeTouches[t.identifier];
+                delete touchStates[t.identifier];
                 if (lane !== undefined) {
                     delete activeTouches[t.identifier];
                     releaseLane(lane, true);
@@ -1801,6 +2028,10 @@
 
         window.addEventListener('keydown', (e) => {
             if (e.repeat) return;
+            if (e.code === 'KeyQ') {
+                openPauseMenu();
+                return;
+            }
             let lane = keyMap[e.code];
             if (lane !== undefined) pressLane(lane);
         });
@@ -1808,6 +2039,10 @@
         window.addEventListener('keyup', (e) => {
             let lane = keyMap[e.code];
             if (lane !== undefined) releaseLane(lane);
+        });
+
+        window.addEventListener('blur', () => {
+            clearActiveInputs();
         });
 
         function showJudgment(text, color) {
@@ -1868,28 +2103,38 @@
         // ★ 一時停止メニューを開く
         function openPauseMenu() {
             // ★ 追加：プレイ中であっても、最後のノーツの時刻（lastNoteTime）を超えていたらボタンを押しても反応させない
-            if (!isPlaying || isPaused || (audio && audio.currentTime > lastNoteTime)) return;
+            if (!isPlaying || isPaused || getCurrentGameTime() > lastNoteTime) return;
+            clearCountdown();
+            pausedElapsed = getCurrentGameTime();
             isPaused = true;
+            clearActiveInputs();
             audio.pause();
             document.getElementById('pause-modal').style.display = 'flex';
         }
 
         // リタイア（ステージ選択画面に戻る）
         function pauseRetire() {
+            clearCountdown();
             isPaused = false;
+            clearActiveInputs();
             document.getElementById('pause-modal').style.display = 'none';
             showScreen('screen-select');
         }
 
         // リトライ（最初からやり直す）
         function pauseRetry() {
+            clearCountdown();
+            isPlaying = false;
             isPaused = false;
+            pausedElapsed = 0;
+            gameStartPerf = 0;
+            clearActiveInputs();
             document.getElementById('pause-modal').style.display = 'none';
             
             // ★ 追加：リトライ時に前回の音声の再生位置やバッファを完全にリセットする
             if (audio) {
                 audio.pause();
-                audio.currentTime = 0;
+                try { audio.currentTime = 0; } catch(e) {}
             }
             
             startGame();
@@ -1910,6 +2155,7 @@
 
         // 戻る（3秒カウントダウンしてからダイレクトに再開）
         function pauseResume() {
+            clearCountdown();
             document.getElementById('pause-modal').style.display = 'none';
             
             const cdDisplay = document.getElementById('countdown-display');
@@ -1918,49 +2164,50 @@
             let count = 3;
             cdDisplay.innerText = count; // 最初は「3」を表示
             
-            let timer = setInterval(() => {
+            countdownTimer = setInterval(() => {
                 count--;
                 if (count > 0) {
                     cdDisplay.innerText = count; // 「2」「1」を表示
                 } else {
                     // count が 0 になった瞬間（「1」を表示して1秒後）に「GO!」を出さず即座に再開
-                    clearInterval(timer);
-                    cdDisplay.style.display = 'none';
+                    clearCountdown();
+                    if (!isPlaying) return;
+                    gameStartPerf = performance.now() - (pausedElapsed * 1000);
                     isPaused = false;
-                    audio.play(); // 音声とゲームを再開
+                    if (!Number.isFinite(audio.duration) || pausedElapsed < audio.duration) {
+                        try { audio.currentTime = pausedElapsed; } catch(e) {}
+                        audio.play().catch(e => console.warn("音声再開エラー（タイマー基準で続行）:", e));
+                    }
                 }
             }, 1000);
+        }
+
+        function getClearStatus() {
+            const totalHits = stats.perfect + stats.great + stats.good + stats.bad;
+            // 1. ALL PERFECT 判定 (PERFECTのみ & ライフ > 0)
+            if (stats.great === 0 && stats.good === 0 && stats.bad === 0 && stats.miss === 0 && stats.perfect > 0 && life > 0) {
+                return { text: "ALL PERFECT!!", cls: "text-all-perfect", title: "✨ ALL PERFECT!! ✨" };
+            }
+            // 2. FULL COMBO 判定 (GOOD, BAD, MISS が 0 & ライフ > 0)
+            if (stats.good === 0 && stats.bad === 0 && stats.miss === 0 && (stats.perfect > 0 || stats.great > 0) && life > 0) {
+                return { text: "FULL COMBO!", cls: "text-full-combo", title: "🎉 FULL COMBO! 🎉" };
+            }
+            // 3. ライフが 0、または1度もヒットしていない場合は「STAGE FINISH」
+            if (life <= 0 || totalHits === 0) {
+                return { text: "STAGE FINISH", cls: "text-stage-finish", title: "STAGE FINISH" };
+            }
+            // 4. クリア（GOOD/BAD/MISSがあったが1回以上ヒット＆ライフ残量あり）
+            return { text: "STAGE CLEAR", cls: "text-stage-clear", title: "🌟 CLEAR RESULT 🌟" };
         }
 
         // ★ クリア/フィニッシュ演出判定処理
         function checkAndShowClearEffect() {
             const effectBox = document.getElementById('clear-effect-box');
             const effectText = document.getElementById('clearEffectText');
-
-            // 1. ALL PERFECT 判定 (PERFECTのみ & ライフ > 0)
-            if (stats.great === 0 && stats.good === 0 && stats.miss === 0 && stats.perfect > 0 && life > 0) {
-                effectText.innerText = "ALL PERFECT!!";
-                effectText.className = "clear-effect-text text-all-perfect";
-                effectBox.classList.add('show');
-            } 
-            // 2. FULL COMBO 判定 (GOOD, MISS が 0 & ライフ > 0)
-            else if (stats.good === 0 && stats.miss === 0 && (stats.perfect > 0 || stats.great > 0) && life > 0) {
-                effectText.innerText = "FULL COMBO!";
-                effectText.className = "clear-effect-text text-full-combo";
-                effectBox.classList.add('show');
-            }
-            // 3. ライフが 0 の場合は「STAGE FINISH」
-            else if (life === 0) {
-                effectText.innerText = "STAGE FINISH";
-                effectText.className = "clear-effect-text text-stage-finish";
-                effectBox.classList.add('show');
-            }
-            // 4. クリア（GOODやMISSがあったがライフ残量あり）
-            else {
-                effectText.innerText = "STAGE CLEAR";
-                effectText.className = "clear-effect-text text-stage-clear";
-                effectBox.classList.add('show');
-            }
+            const status = getClearStatus();
+            effectText.innerText = status.text;
+            effectText.className = `clear-effect-text ${status.cls}`;
+            effectBox.classList.add('show');
         }
 
         // ★ 全ステージの難易度バッジ・選択状態を一括変更する関数
@@ -2052,19 +2299,24 @@
         }
 
         function showResultScreen() {
+            clearCountdown();
             isPlaying = false;
+            isPaused = false;
+            pausedElapsed = 0;
             audio.pause();
 
             // ★ 追加：リザルト画面に移る時にすべてのレーンの光りを強制的にオフにする
-            activeLanes.fill(false);
-            for (let key in activeTouches) {
-                delete activeTouches[key];
-            }
+            clearActiveInputs();
+
+            const status = getClearStatus();
+            const resultTitle = document.getElementById('resultTitle');
+            if (resultTitle) resultTitle.innerText = status.title;
 
             document.getElementById('resScore').innerText = score;
             document.getElementById('resPerfect').innerText = stats.perfect;
             document.getElementById('resGreat').innerText = stats.great;
             document.getElementById('resGood').innerText = stats.good;
+            document.getElementById('resBad').innerText = stats.bad;
             document.getElementById('resMiss').innerText = stats.miss;
             document.getElementById('resMaxCombo').innerText = maxCombo;
             
