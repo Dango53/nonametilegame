@@ -1069,6 +1069,27 @@
                     expert: "stage4/chart_expert.json",
                     extreme: "stage4/chart_extreme.json"
                 }
+            },
+            {
+                title: "ステージ 5",
+                artist: "カスタム楽曲 5",
+                music: "stage5/music.mp3",
+                image: "stage5/cover.png",
+                // ★ ステージ5用の独自レベル設定！
+                levels: {
+                    easy: 7,
+                    normal: 14,
+                    hard: 21,
+                    expert: 29,
+                    extreme: 37 // ← ステージ5のEXTREMEだけ37にする例
+                },
+                difficulties: {
+                    easy: "stage5/chart_easy.json",
+                    normal: "stage5/chart_normal.json",
+                    hard: "stage5/chart_hard.json",
+                    expert: "stage5/chart_expert.json",
+                    extreme: "stage5/chart_extreme.json"
+                }
             }
         ];
 
@@ -1168,6 +1189,7 @@
         const HOLD_TICK_INTERVAL = 0.3;  // ロングノーツのスコア/コンボ/MISS判定間隔(秒・始点基準)
         const HOLD_DAMAGE = 60;          // ロングノーツ各判定のライフ減少量
         const HOLD_EPS = 1e-4;           // 浮動小数誤差吸収用
+        const START_DELAY = 2.5;         // 開始時の導入待機時間(秒)
         let NOTE_SPEED = 400;
 
         // 動的レスポンシブ＆擬似3Dパースペクティブ指標
@@ -1318,6 +1340,7 @@ function progressToDepth(p) {
         let isPaused = false; // ★ 一時停止中フラグ
         let gameStartPerf = 0; // ★ 音声の長さに縛られない高精度タイマー基準
         let pausedElapsed = 0; // ★ 一時停止時の経過秒数
+        let audioStarted = false; // ★ 導入待機後に音楽を開始したかフラグ
         let stageEndTime = 0;
         let gameSessionId = 0; // ★ リトライ・画面遷移時の非同期レース防止用ID
         let countdownTimer = null; // ★ 再開カウントダウン用タイマー
@@ -1346,7 +1369,7 @@ function progressToDepth(p) {
         function getCurrentGameTime() {
             if (!isPlaying) return 0;
             if (isPaused) return pausedElapsed;
-            return Math.max(0, (performance.now() - gameStartPerf) / 1000);
+            return (performance.now() - gameStartPerf) / 1000;
         }
 
         let score = 0;
@@ -1536,6 +1559,291 @@ function progressToDepth(p) {
         };
         const laneColors = ['#ff2a6d', '#05d9e8', '#ff2a6d', '#ff2a6d', '#05d9e8', '#ff2a6d'];
 
+        // =============================================
+// 🎵 ノーツ効果音エンジン
+// ノーマル / ロング / フリック / クリティカル
+// =============================================
+
+let noteSEContext = null;
+let noteSEMasterGain = null;
+let noteSENoiseBuffer = null;
+
+// 効果音用AudioContextを準備
+function getNoteSEContext() {
+    const AudioContextClass =
+        window.AudioContext || window.webkitAudioContext;
+
+    if (!AudioContextClass) return null;
+
+    if (!noteSEContext) {
+        noteSEContext = new AudioContextClass();
+
+        // 効果音全体の音量
+        noteSEMasterGain = noteSEContext.createGain();
+        noteSEMasterGain.gain.value = 0.84;
+        noteSEMasterGain.connect(noteSEContext.destination);
+
+        // ノイズ音の素材を一度だけ生成
+        const noiseLength = Math.floor(
+            noteSEContext.sampleRate * 0.22
+        );
+
+        noteSENoiseBuffer = noteSEContext.createBuffer(
+            1,
+            noiseLength,
+            noteSEContext.sampleRate
+        );
+
+        const noiseData = noteSENoiseBuffer.getChannelData(0);
+
+        for (let i = 0; i < noiseLength; i++) {
+            noiseData[i] = Math.random() * 2 - 1;
+        }
+    }
+
+    // ブラウザによる音声停止状態を解除
+    if (noteSEContext.state === 'suspended') {
+        noteSEContext.resume().catch(() => {});
+    }
+
+    return noteSEContext;
+}
+
+
+// =============================================
+// 🎹 音程のある効果音を作る
+// =============================================
+
+function playSETone(
+    ctx,
+    startFreq,
+    endFreq,
+    duration,
+    volume,
+    waveType = 'sine',
+    delay = 0
+) {
+    const startAt = ctx.currentTime + delay;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = waveType;
+
+    // 音程を滑らかに変化させる
+    osc.frequency.setValueAtTime(
+        Math.max(20, startFreq),
+        startAt
+    );
+
+    osc.frequency.exponentialRampToValueAtTime(
+        Math.max(20, endFreq),
+        startAt + duration
+    );
+
+    // 音量の立ち上がりと減衰
+    gain.gain.setValueAtTime(0.0001, startAt);
+
+    gain.gain.exponentialRampToValueAtTime(
+        volume,
+        startAt + 0.004
+    );
+
+    gain.gain.exponentialRampToValueAtTime(
+        0.0001,
+        startAt + duration
+    );
+
+    osc.connect(gain);
+    gain.connect(noteSEMasterGain);
+
+    osc.start(startAt);
+    osc.stop(startAt + duration + 0.02);
+}
+
+
+// =============================================
+// 🌬️ 風を切るようなノイズ効果音を作る
+// =============================================
+
+function playSENoise(
+    ctx,
+    filterType,
+    startFreq,
+    endFreq,
+    duration,
+    volume
+) {
+    const startAt = ctx.currentTime + 0.001;
+
+    const source = ctx.createBufferSource();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    source.buffer = noteSENoiseBuffer;
+
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(startFreq, startAt);
+
+    if (startFreq !== endFreq) {
+        filter.frequency.exponentialRampToValueAtTime(
+            endFreq,
+            startAt + duration
+        );
+    }
+
+    filter.Q.value = 0.7;
+
+    gain.gain.setValueAtTime(0.0001, startAt);
+
+    gain.gain.exponentialRampToValueAtTime(
+        volume,
+        startAt + 0.003
+    );
+
+    gain.gain.exponentialRampToValueAtTime(
+        0.0001,
+        startAt + duration
+    );
+
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(noteSEMasterGain);
+
+    source.start(startAt);
+    source.stop(startAt + duration + 0.01);
+}
+
+
+// =============================================
+// ✨ ノーツの種類に応じて効果音を再生
+// =============================================
+
+function playNoteSE(noteType) {
+    const ctx = getNoteSEContext();
+
+    if (!ctx) return;
+
+    switch (noteType) {
+
+        // ---------------------------------
+        // 🔵 ノーマルノーツ
+        // シャープで爽快なクリック音
+        // ---------------------------------
+        case 'tap':
+
+            playSETone(
+                ctx, 1180, 760,
+                0.085, 0.16, 'triangle'
+            );
+
+            playSETone(
+                ctx, 1760, 1320,
+                0.055, 0.055, 'sine', 0.003
+            );
+
+            playSENoise(
+                ctx, 'highpass',
+                2800, 2800,
+                0.025, 0.055
+            );
+
+            break;
+
+
+        // ---------------------------------
+        // 🟢 ロングノーツ
+        // 厚みのある柔らかいシンセ音
+        // ---------------------------------
+        case 'hold':
+
+            playSETone(
+                ctx, 520, 390,
+                0.16, 0.16, 'sine'
+            );
+
+            playSETone(
+                ctx, 780, 620,
+                0.19, 0.09, 'triangle', 0.006
+            );
+
+            playSENoise(
+                ctx, 'highpass',
+                1900, 1900,
+                0.028, 0.035
+            );
+
+            break;
+
+
+        // ---------------------------------
+        // 🩷 フリックノーツ
+        // 風を切るような上昇サウンド
+        // ---------------------------------
+        case 'flick':
+
+            playSETone(
+                ctx, 420, 1480,
+                0.13, 0.105, 'sawtooth'
+            );
+
+            playSETone(
+                ctx, 1480, 2200,
+                0.065, 0.045, 'sine', 0.018
+            );
+
+            playSENoise(
+                ctx, 'bandpass',
+                900, 3200,
+                0.14, 0.11
+            );
+
+            break;
+
+
+        // ---------------------------------
+        // 🟡 クリティカルノーツ
+        // 豪華な多重音・高音のきらめき
+        // ---------------------------------
+        case 'crit':
+
+            // 低音のインパクト
+            playSETone(
+                ctx, 196, 130,
+                0.14, 0.11, 'sine'
+            );
+
+            // メインの輝く音
+            playSETone(
+                ctx, 784, 1046,
+                0.16, 0.14, 'triangle'
+            );
+
+            // 高音のハーモニー
+            playSETone(
+                ctx, 1175, 1568,
+                0.20, 0.12, 'sine', 0.01
+            );
+
+            playSETone(
+                ctx, 1568, 2093,
+                0.18, 0.075, 'sine', 0.025
+            );
+
+            // キラッとしたアタック
+            playSENoise(
+                ctx, 'highpass',
+                3600, 3600,
+                0.035, 0.06
+            );
+
+            break;
+
+        default:
+            break;
+    }
+}
+
         async function startGame() {
             const sessionId = ++gameSessionId;
             clearCountdown();
@@ -1543,6 +1851,7 @@ function progressToDepth(p) {
             isPaused = false;
             pausedElapsed = 0;
             gameStartPerf = 0;
+            audioStarted = false;
             playNotes = [];
             clearActiveInputs();
             clearJudgeEffects();
@@ -1609,7 +1918,7 @@ function progressToDepth(p) {
 
                 audio.src = selectedStage.music;
                 audio.load();
-                await audio.play().catch(e => console.warn("音声再生エラー（タイマー基準で続行）:", e));
+                try { audio.currentTime = 0; } catch(e) {}
                 if (sessionId !== gameSessionId) {
                     audio.pause();
                     return;
@@ -1617,11 +1926,9 @@ function progressToDepth(p) {
 
                 playNotes = nextNotes;
                 clearActiveInputs();
-                pausedElapsed = 0;
-                const startOffset = (Number.isFinite(audio.currentTime) && audio.currentTime >= 0 && audio.currentTime < 0.5)
-                    ? audio.currentTime
-                    : 0;
-                gameStartPerf = performance.now() - (startOffset * 1000);
+                audioStarted = false;
+                pausedElapsed = -START_DELAY;
+                gameStartPerf = performance.now() + (START_DELAY * 1000);
                 isPlaying = true;
             } catch (err) {
                 if (sessionId !== gameSessionId) return;
@@ -1931,6 +2238,13 @@ function progressToDepth(p) {
             updateAndDrawJudgeEffects(dt, jfBack, jfFront);
 
             if (isPlaying) {
+                // 2.5秒の導入待機後、currentTime >= 0 になった瞬間に音楽を開始（ズレ防止）
+                if (!isPaused && !audioStarted && currentTime >= 0) {
+                    audioStarted = true;
+                    try { audio.currentTime = Math.max(0, currentTime); } catch(e) {}
+                    audio.play().catch(e => console.warn("音声再生エラー（タイマー基準で続行）:", e));
+                }
+
                 playNotes.forEach(note => {
                     if (note.status === 'completed') {
                         return;
@@ -2049,6 +2363,12 @@ function progressToDepth(p) {
         }
 
         function applyTimingJudgment(diff, isCrit = false, extraPoints = 0, note = null) {
+            // 🎵 ノーツの種類に合わせて効果音を再生
+            // ロングノーツは始点を押したときだけ鳴らす
+            if (note && !(note.type === 'hold' && note.holdEndJudged)) {
+                playNoteSE(note.type);
+            }
+
             let [pts, jText, jCol, ratingKey] = getRating(diff);
             if (isCrit && ratingKey !== 'bad') pts *= 1.5;
             if (ratingKey !== 'bad') pts += extraPoints;
@@ -2465,9 +2785,14 @@ function progressToDepth(p) {
                     if (!isPlaying) return;
                     gameStartPerf = performance.now() - (pausedElapsed * 1000);
                     isPaused = false;
-                    if (!Number.isFinite(audio.duration) || pausedElapsed < audio.duration) {
-                        try { audio.currentTime = pausedElapsed; } catch(e) {}
-                        audio.play().catch(e => console.warn("音声再開エラー（タイマー基準で続行）:", e));
+                    if (pausedElapsed >= 0) {
+                        audioStarted = true;
+                        if (!Number.isFinite(audio.duration) || pausedElapsed < audio.duration) {
+                            try { audio.currentTime = pausedElapsed; } catch(e) {}
+                            audio.play().catch(e => console.warn("音声再開エラー（タイマー基準で続行）:", e));
+                        }
+                    } else {
+                        audioStarted = false;
                     }
                 }
             }, 1000);
